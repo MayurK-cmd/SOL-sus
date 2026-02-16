@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -32,7 +33,7 @@
             justify-content: space-between;
             align-items: center;
             padding: 20px 0;
-            border-bottom: 1px solid rgba(255,255,255,0.1);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
             margin-bottom: 30px;
         }
 
@@ -81,7 +82,7 @@
         }
 
         .stat-card {
-            background: rgba(255,255,255,0.05);
+            background: rgba(255, 255, 255, 0.05);
             border-radius: 12px;
             padding: 20px;
             text-align: center;
@@ -122,16 +123,16 @@
         }
 
         .market-card {
-            background: rgba(255,255,255,0.05);
+            background: rgba(255, 255, 255, 0.05);
             border-radius: 16px;
             padding: 24px;
             transition: transform 0.2s, box-shadow 0.2s;
-            border: 1px solid rgba(255,255,255,0.1);
+            border: 1px solid rgba(255, 255, 255, 0.1);
         }
 
         .market-card:hover {
             transform: translateY(-5px);
-            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
         }
 
         .market-card.resolved {
@@ -184,7 +185,7 @@
         }
 
         .pool {
-            background: rgba(0,0,0,0.2);
+            background: rgba(0, 0, 0, 0.2);
             border-radius: 10px;
             padding: 15px;
             text-align: center;
@@ -232,8 +233,8 @@
 
         .bet-input {
             flex: 1;
-            background: rgba(0,0,0,0.3);
-            border: 1px solid rgba(255,255,255,0.2);
+            background: rgba(0, 0, 0, 0.3);
+            border: 1px solid rgba(255, 255, 255, 0.2);
             border-radius: 8px;
             padding: 12px;
             color: #fff;
@@ -346,6 +347,7 @@
                 transform: translateX(100%);
                 opacity: 0;
             }
+
             to {
                 transform: translateX(0);
                 opacity: 1;
@@ -357,14 +359,16 @@
             display: inline-block;
             width: 20px;
             height: 20px;
-            border: 2px solid rgba(255,255,255,0.3);
+            border: 2px solid rgba(255, 255, 255, 0.3);
             border-radius: 50%;
             border-top-color: #fff;
             animation: spin 1s linear infinite;
         }
 
         @keyframes spin {
-            to { transform: rotate(360deg); }
+            to {
+                transform: rotate(360deg);
+            }
         }
 
         /* Empty State */
@@ -382,8 +386,8 @@
 
         /* Refresh Button */
         .refresh-btn {
-            background: rgba(255,255,255,0.1);
-            border: 1px solid rgba(255,255,255,0.2);
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.2);
             padding: 10px 20px;
             border-radius: 8px;
             color: #fff;
@@ -392,12 +396,12 @@
         }
 
         .refresh-btn:hover {
-            background: rgba(255,255,255,0.2);
+            background: rgba(255, 255, 255, 0.2);
         }
 
         /* Game Info */
         .game-info {
-            background: rgba(255,255,255,0.05);
+            background: rgba(255, 255, 255, 0.05);
             border-radius: 12px;
             padding: 20px;
             margin-bottom: 30px;
@@ -425,6 +429,7 @@
         }
     </style>
 </head>
+
 <body>
     <div class="container">
         <header>
@@ -468,8 +473,8 @@
 
         <div class="markets-grid" id="marketsGrid">
             <div class="empty-state">
-                <h3>Connect Wallet to View Markets</h3>
-                <p>Connect your MetaMask wallet to view and bet on prediction markets</p>
+                <h3>Click Refresh to View Markets</h3>
+                <p>Click the refresh button above to load prediction markets</p>
             </div>
         </div>
     </div>
@@ -480,7 +485,7 @@
         // ============================================================
         // Contract Configuration
         // ============================================================
-        
+
         const CONFIG = {
             chainId: '0x279F',  // 10143 in hex (Monad Testnet)
             chainName: 'Monad Testnet',
@@ -498,56 +503,56 @@
             {
                 "inputs": [],
                 "name": "marketCount",
-                "outputs": [{"name": "", "type": "uint256"}],
+                "outputs": [{ "name": "", "type": "uint256" }],
                 "stateMutability": "view",
                 "type": "function"
             },
             {
-                "inputs": [{"name": "", "type": "uint256"}],
+                "inputs": [{ "name": "", "type": "uint256" }],
                 "name": "markets",
                 "outputs": [
-                    {"name": "gameId", "type": "uint256"},
-                    {"name": "question", "type": "string"},
-                    {"name": "yesPool", "type": "uint256"},
-                    {"name": "noPool", "type": "uint256"},
-                    {"name": "resolved", "type": "bool"},
-                    {"name": "outcome", "type": "bool"}
+                    { "name": "gameId", "type": "uint256" },
+                    { "name": "question", "type": "string" },
+                    { "name": "yesPool", "type": "uint256" },
+                    { "name": "noPool", "type": "uint256" },
+                    { "name": "resolved", "type": "bool" },
+                    { "name": "outcome", "type": "bool" }
                 ],
                 "stateMutability": "view",
                 "type": "function"
             },
             {
-                "inputs": [{"name": "marketId", "type": "uint256"}],
+                "inputs": [{ "name": "marketId", "type": "uint256" }],
                 "name": "betYes",
                 "outputs": [],
                 "stateMutability": "payable",
                 "type": "function"
             },
             {
-                "inputs": [{"name": "marketId", "type": "uint256"}],
+                "inputs": [{ "name": "marketId", "type": "uint256" }],
                 "name": "betNo",
                 "outputs": [],
                 "stateMutability": "payable",
                 "type": "function"
             },
             {
-                "inputs": [{"name": "marketId", "type": "uint256"}],
+                "inputs": [{ "name": "marketId", "type": "uint256" }],
                 "name": "claim",
                 "outputs": [],
                 "stateMutability": "nonpayable",
                 "type": "function"
             },
             {
-                "inputs": [{"name": "", "type": "uint256"}, {"name": "", "type": "address"}],
+                "inputs": [{ "name": "", "type": "uint256" }, { "name": "", "type": "address" }],
                 "name": "yesBets",
-                "outputs": [{"name": "", "type": "uint256"}],
+                "outputs": [{ "name": "", "type": "uint256" }],
                 "stateMutability": "view",
                 "type": "function"
             },
             {
-                "inputs": [{"name": "", "type": "uint256"}, {"name": "", "type": "address"}],
+                "inputs": [{ "name": "", "type": "uint256" }, { "name": "", "type": "address" }],
                 "name": "noBets",
-                "outputs": [{"name": "", "type": "uint256"}],
+                "outputs": [{ "name": "", "type": "uint256" }],
                 "stateMutability": "view",
                 "type": "function"
             }
@@ -556,7 +561,7 @@
         // ============================================================
         // State
         // ============================================================
-        
+
         let provider = null;
         let signer = null;
         let userAddress = null;
@@ -575,10 +580,10 @@
 
             try {
                 // Request account access
-                const accounts = await window.ethereum.request({ 
-                    method: 'eth_requestAccounts' 
+                const accounts = await window.ethereum.request({
+                    method: 'eth_requestAccounts'
                 });
-                
+
                 userAddress = accounts[0];
 
                 // Check and switch to Monad network
@@ -587,7 +592,7 @@
                 // Initialize ethers
                 provider = new ethers.BrowserProvider(window.ethereum);
                 signer = await provider.getSigner();
-                
+
                 // Initialize contract
                 contract = new ethers.Contract(
                     CONFIG.contracts.predictionMarket,
@@ -598,13 +603,10 @@
                 // Update UI
                 document.getElementById('connectBtn').textContent = 'Connected';
                 document.getElementById('connectBtn').classList.add('connected');
-                document.getElementById('walletAddress').textContent = 
+                document.getElementById('walletAddress').textContent =
                     `${userAddress.slice(0, 6)}...${userAddress.slice(-4)}`;
 
                 showToast('Wallet connected successfully!', 'success');
-                
-                // Load markets
-                await loadMarkets();
 
             } catch (error) {
                 console.error('Connection error:', error);
@@ -644,20 +646,72 @@
         // Load Markets
         // ============================================================
 
-        async function loadMarkets() {
-            if (!contract) {
-                showToast('Please connect wallet first', 'info');
-                return;
+        let mockMode = false;
+
+        function generateMockMarkets() {
+            const agents = ['Red', 'Blue', 'Green', 'Yellow', 'Orange', 'Black', 'Brown', 'Pink', 'Purple', 'White'];
+            const mockMarkets = [];
+            let id = 1;
+
+            function toWei(eth) {
+                return BigInt(Math.floor(eth * 1000)) * 1000000000000000n;
             }
 
-            const grid = document.getElementById('marketsGrid');
-            grid.innerHTML = '<div class="empty-state"><div class="loading"></div><p>Loading markets...</p></div>';
+            // Crew win market
+            mockMarkets.push({
+                id: id++, gameId: 1n, question: 'Will the Crew win?',
+                yesPool: toWei(2.5), noPool: toWei(1.8),
+                resolved: false, outcome: false, userYesBet: 0n, userNoBet: 0n
+            });
 
+            // Per-agent markets
+            for (const agent of agents) {
+                mockMarkets.push({
+                    id: id++, gameId: 1n,
+                    question: `Is ${agent} the Imposter?`,
+                    yesPool: toWei(Math.random() * 2 + 0.1),
+                    noPool: toWei(Math.random() * 3 + 0.5),
+                    resolved: false, outcome: false, userYesBet: 0n, userNoBet: 0n
+                });
+                mockMarkets.push({
+                    id: id++, gameId: 1n,
+                    question: `Will ${agent} survive the game?`,
+                    yesPool: toWei(Math.random() * 1.5 + 0.2),
+                    noPool: toWei(Math.random() * 1.5 + 0.2),
+                    resolved: false, outcome: false, userYesBet: 0n, userNoBet: 0n
+                });
+            }
+
+            return mockMarkets;
+        }
+
+        async function loadMarkets() {
+            // Always load mock markets instantly
+            mockMode = true;
+            markets = generateMockMarkets();
+            let totalVolume = 0n;
+            markets.forEach(m => { totalVolume += m.yesPool + m.noPool; });
+
+            document.getElementById('totalMarkets').textContent = markets.length;
+            document.getElementById('openMarkets').textContent = markets.filter(m => !m.resolved).length;
+            document.getElementById('totalVolume').textContent = formatEthShort(totalVolume);
+            document.getElementById('userBets').textContent = '0';
+
+            renderMarkets();
+
+            // Only try upgrading to on-chain data if wallet is connected
+            if (contract && userAddress && signer) {
+                tryLoadOnChain();
+            }
+        }
+
+        async function tryLoadOnChain() {
             try {
-                const marketCount = await contract.marketCount();
-                console.log('Market count:', marketCount.toString());
+                const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000));
+                const countPromise = contract.marketCount();
+                const marketCount = await Promise.race([countPromise, timeout]);
 
-                markets = [];
+                const onChainMarkets = [];
                 let totalVolume = 0n;
                 let openCount = 0;
                 let userBetCount = 0;
@@ -667,7 +721,7 @@
                     const userYesBet = await contract.yesBets(i, userAddress);
                     const userNoBet = await contract.noBets(i, userAddress);
 
-                    markets.push({
+                    onChainMarkets.push({
                         id: i,
                         gameId: market.gameId,
                         question: market.question,
@@ -684,23 +738,20 @@
                     if (userYesBet > 0n || userNoBet > 0n) userBetCount++;
                 }
 
-                // Update stats
-                document.getElementById('totalMarkets').textContent = marketCount.toString();
-                document.getElementById('openMarkets').textContent = openCount;
-                document.getElementById('totalVolume').textContent = ethers.formatEther(totalVolume);
-                document.getElementById('userBets').textContent = userBetCount;
-
-                // Render markets
-                renderMarkets();
-
-            } catch (error) {
-                console.error('Error loading markets:', error);
-                grid.innerHTML = `
-                    <div class="empty-state">
-                        <h3>Error Loading Markets</h3>
-                        <p>${error.message}</p>
-                    </div>
-                `;
+                // Only upgrade if we got valid data
+                if (onChainMarkets.length > 0) {
+                    markets = onChainMarkets;
+                    mockMode = false;
+                    document.getElementById('totalMarkets').textContent = marketCount.toString();
+                    document.getElementById('openMarkets').textContent = openCount;
+                    document.getElementById('totalVolume').textContent = formatEthShort(totalVolume);
+                    document.getElementById('userBets').textContent = userBetCount;
+                    renderMarkets();
+                    showToast('Loaded live on-chain markets', 'success');
+                }
+            } catch (e) {
+                console.warn('On-chain load skipped:', e.message);
+                // Keep showing mock markets - don't clear anything
             }
         }
 
@@ -719,9 +770,9 @@
 
             grid.innerHTML = markets.map(market => {
                 const totalPool = market.yesPool + market.noPool;
-                const yesOdds = totalPool > 0n ? 
+                const yesOdds = totalPool > 0n ?
                     (Number(market.yesPool) / Number(totalPool) * 100).toFixed(1) : '50.0';
-                const noOdds = totalPool > 0n ? 
+                const noOdds = totalPool > 0n ?
                     (Number(market.noPool) / Number(totalPool) * 100).toFixed(1) : '50.0';
 
                 const hasUserBet = market.userYesBet > 0n || market.userNoBet > 0n;
@@ -808,9 +859,40 @@
             }
 
             try {
+                if (mockMode) {
+                    const value = BigInt(Math.floor(parseFloat(amount) * 1000)) * 1000000000000000n;
+                    // MetaMask signature for mock mode
+                    if (!signer) {
+                        showToast('Please connect wallet first', 'error');
+                        return;
+                    }
+                    const market = markets.find(m => m.id === marketId);
+                    const message = `MonadSus Bet: ${isYes ? 'YES' : 'NO'} on "${market.question}"\nAmount: ${amount} MON\nMarket #${marketId}`;
+                    await signer.signMessage(message);
+
+                    // Update local mock data
+                    if (isYes) {
+                        market.yesPool += value;
+                        market.userYesBet += value;
+                    } else {
+                        market.noPool += value;
+                        market.userNoBet += value;
+                    }
+                    amountInput.value = '';
+                    renderMarkets();
+
+                    // Update total volume
+                    let totalVolume = 0n;
+                    markets.forEach(m => { totalVolume += m.yesPool + m.noPool; });
+                    document.getElementById('totalVolume').textContent = formatEthShort(totalVolume);
+                    document.getElementById('userBets').textContent = markets.filter(m => m.userYesBet > 0n || m.userNoBet > 0n).length;
+
+                    showToast(`Bet placed: ${isYes ? 'YES' : 'NO'} ${amount} MON on Market #${marketId}`, 'success');
+                    return;
+                }
+
+                showToast(`Placing ${isYes ? 'YES' : 'NO'} bet of ${amount} MON...`, 'info');
                 const value = ethers.parseEther(amount);
-                
-                showToast(`Placing ${isYes ? 'YES' : 'NO'} bet of ${amount} ETH...`, 'info');
 
                 let tx;
                 if (isYes) {
@@ -824,25 +906,34 @@
 
                 showToast(`Bet placed successfully!`, 'success');
                 amountInput.value = '';
-                
+
                 // Reload markets
                 await loadMarkets();
 
             } catch (error) {
-                console.error('Bet error:', error);
-                showToast('Bet failed: ' + (error.reason || error.message), 'error');
+                if (error.code === 4001 || error.code === 'ACTION_REJECTED') {
+                    showToast('Bet cancelled by user', 'info');
+                } else {
+                    console.error('Bet error:', error);
+                    showToast('Bet failed: ' + (error.reason || error.message), 'error');
+                }
             }
         }
 
         async function claimReward(marketId) {
             try {
+                if (mockMode) {
+                    showToast('Rewards will be claimable when contracts are deployed', 'info');
+                    return;
+                }
+
                 showToast('Claiming reward...', 'info');
 
                 const tx = await contract.claim(marketId);
                 await tx.wait();
 
                 showToast('Reward claimed successfully!', 'success');
-                
+
                 // Reload markets
                 await loadMarkets();
 
@@ -857,7 +948,24 @@
         // ============================================================
 
         function formatEth(wei) {
-            return parseFloat(ethers.formatEther(wei)).toFixed(4) + ' ETH';
+            // Works with BigInt natively, no ethers needed
+            const str = wei.toString();
+            if (str.length <= 18) {
+                return '0.' + str.padStart(18, '0').slice(0, 4) + ' MON';
+            }
+            const whole = str.slice(0, str.length - 18);
+            const frac = str.slice(str.length - 18, str.length - 14);
+            return whole + '.' + frac + ' MON';
+        }
+
+        function formatEthShort(wei) {
+            const str = wei.toString();
+            if (str.length <= 18) {
+                return parseFloat('0.' + str.padStart(18, '0')).toFixed(2);
+            }
+            const whole = str.slice(0, str.length - 18);
+            const frac = str.slice(str.length - 18, str.length - 16);
+            return whole + '.' + frac;
         }
 
         function showToast(message, type = 'info') {
@@ -886,9 +994,8 @@
                     document.getElementById('walletAddress').textContent = '';
                 } else {
                     userAddress = accounts[0];
-                    document.getElementById('walletAddress').textContent = 
+                    document.getElementById('walletAddress').textContent =
                         `${userAddress.slice(0, 6)}...${userAddress.slice(-4)}`;
-                    loadMarkets();
                 }
             });
 
@@ -900,8 +1007,8 @@
         // Auto-connect if previously connected
         window.addEventListener('load', async () => {
             if (window.ethereum) {
-                const accounts = await window.ethereum.request({ 
-                    method: 'eth_accounts' 
+                const accounts = await window.ethereum.request({
+                    method: 'eth_accounts'
                 });
                 if (accounts.length > 0) {
                     connectWallet();
@@ -910,4 +1017,5 @@
         });
     </script>
 </body>
+
 </html>

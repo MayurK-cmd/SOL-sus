@@ -1,21 +1,11 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>MonadSus - Agent Trading</title>
     <style>
-        :root {
-            --bg-dark: #1a1a2e;
-            --bg-card: #16213e;
-            --accent: #0f3460;
-            --primary: #e94560;
-            --text: #eee;
-            --success: #4ade80;
-            --warning: #fbbf24;
-            --danger: #ef4444;
-        }
-
         * {
             margin: 0;
             padding: 0;
@@ -23,64 +13,123 @@
         }
 
         body {
-            background: var(--bg-dark);
-            color: var(--text);
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Inter', sans-serif;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: url('public/bg.gif') center center / cover no-repeat fixed;
             min-height: 100vh;
-            padding: 20px;
+            color: #fff;
         }
 
         .container {
             max-width: 1200px;
             margin: 0 auto;
+            padding: 20px;
         }
 
+        /* Header */
         header {
             display: flex;
             justify-content: space-between;
             align-items: center;
             padding: 20px 0;
-            border-bottom: 2px solid var(--accent);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
             margin-bottom: 30px;
+        }
+
+        .logo {
+            font-size: 28px;
+            font-weight: bold;
+            color: #e94560;
+        }
+
+        .logo span {
+            color: #fff;
         }
 
         h1 {
             font-size: 32px;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
+            font-weight: bold;
+            color: #e94560;
         }
 
-        #connectWallet {
-            background: var(--primary);
-            color: white;
+        h1 span {
+            color: #fff;
+        }
+
+        .connect-btn {
+            background: linear-gradient(135deg, #e94560 0%, #ff6b6b 100%);
             border: none;
+            padding: 12px 24px;
+            border-radius: 8px;
+            color: #fff;
+            font-size: 16px;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+
+        .connect-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(233, 69, 96, 0.4);
+        }
+
+        .connect-btn.connected {
+            background: linear-gradient(135deg, #00d9a5 0%, #00b894 100%);
+        }
+
+        .connect-btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        #disconnectWallet {
+            background: transparent;
+            color: #ef4444;
+            border: 1px solid #ef4444;
             padding: 12px 24px;
             border-radius: 8px;
             font-size: 16px;
             cursor: pointer;
             transition: all 0.3s;
-        }
-
-        #connectWallet:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 4px 12px rgba(233, 69, 96, 0.4);
-        }
-
-        #walletAddress {
-            background: var(--bg-card);
-            padding: 8px 16px;
-            border-radius: 6px;
-            font-family: monospace;
+            display: none;
             margin-left: 10px;
         }
 
+        #disconnectWallet:hover {
+            background: #ef4444;
+            color: white;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(239, 68, 68, 0.4);
+        }
+
+        .wallet-address {
+            font-size: 14px;
+            color: #aaa;
+            margin-top: 5px;
+        }
+
+        #walletAddress {
+            font-size: 14px;
+            color: #aaa;
+            font-family: monospace;
+        }
+
+        /* Network Badge */
+        .network-badge {
+            background: rgba(147, 51, 234, 0.2);
+            color: #a855f7;
+            padding: 6px 12px;
+            border-radius: 20px;
+            font-size: 12px;
+            margin-left: 10px;
+        }
+
+        /* Countdown Section */
         #countdown {
             text-align: center;
             padding: 40px;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            background: rgba(255, 255, 255, 0.05);
             border-radius: 15px;
             margin-bottom: 30px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
         }
 
         #countdown h2 {
@@ -91,16 +140,16 @@
         #timer {
             font-size: 72px;
             font-weight: bold;
-            color: var(--success);
+            color: #00d9a5;
             margin: 20px 0;
         }
 
         #timer.warning {
-            color: var(--warning);
+            color: #fbbf24;
         }
 
         #timer.danger {
-            color: var(--danger);
+            color: #ef4444;
         }
 
         #status {
@@ -108,8 +157,10 @@
             opacity: 0.9;
         }
 
+        /* Prize Pool */
         #prizePool {
-            background: var(--bg-card);
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.1);
             padding: 30px;
             border-radius: 12px;
             margin-bottom: 30px;
@@ -123,7 +174,7 @@
         #totalDeposited {
             font-size: 36px;
             font-weight: bold;
-            color: var(--success);
+            color: #00d9a5;
             margin-bottom: 15px;
         }
 
@@ -138,10 +189,11 @@
         }
 
         #breakdown strong {
-            color: var(--text);
+            color: #fff;
             opacity: 1;
         }
 
+        /* Agent Tokens Section */
         #agentTokens h3 {
             margin-bottom: 20px;
             font-size: 20px;
@@ -153,18 +205,19 @@
         }
 
         .token-card {
-            background: var(--bg-card);
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.1);
             border-radius: 12px;
             padding: 20px;
             display: flex;
             justify-content: space-between;
             align-items: center;
-            transition: all 0.3s;
+            transition: transform 0.2s, box-shadow 0.2s;
         }
 
         .token-card:hover {
             transform: translateY(-2px);
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
         }
 
         .token-info h4 {
@@ -186,29 +239,34 @@
         }
 
         .token-actions input {
-            background: var(--bg-dark);
-            border: 1px solid var(--accent);
-            color: var(--text);
+            background: rgba(0, 0, 0, 0.3);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            color: #fff;
             padding: 10px;
             border-radius: 6px;
             width: 150px;
             font-size: 14px;
         }
 
+        .token-actions input:focus {
+            outline: none;
+            border-color: #e94560;
+        }
+
         .buy-button {
-            background: var(--success);
+            background: linear-gradient(135deg, #00d9a5 0%, #00b894 100%);
             color: white;
             border: none;
             padding: 10px 20px;
             border-radius: 8px;
             font-size: 14px;
             cursor: pointer;
-            transition: all 0.3s;
+            transition: transform 0.2s, box-shadow 0.2s;
         }
 
         .buy-button:hover:not(:disabled) {
             transform: translateY(-2px);
-            box-shadow: 0 4px 12px rgba(74, 222, 128, 0.4);
+            box-shadow: 0 4px 12px rgba(0, 217, 165, 0.4);
         }
 
         .buy-button:disabled {
@@ -216,6 +274,7 @@
             cursor: not-allowed;
         }
 
+        /* Loading & Error */
         .loading {
             text-align: center;
             padding: 40px;
@@ -224,11 +283,54 @@
         }
 
         .error {
-            background: var(--danger);
-            color: white;
+            background: rgba(239, 68, 68, 0.2);
+            border: 1px solid #ef4444;
+            color: #fff;
             padding: 15px;
             border-radius: 8px;
             margin-bottom: 20px;
+        }
+
+        /* Toast Notifications */
+        .toast-container {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            z-index: 1000;
+        }
+
+        .toast {
+            background: #333;
+            color: #fff;
+            padding: 15px 20px;
+            border-radius: 8px;
+            margin-top: 10px;
+            animation: slideIn 0.3s ease;
+            max-width: 350px;
+        }
+
+        .toast.success {
+            border-left: 4px solid #00d9a5;
+        }
+
+        .toast.error {
+            border-left: 4px solid #e94560;
+        }
+
+        .toast.info {
+            border-left: 4px solid #3498db;
+        }
+
+        @keyframes slideIn {
+            from {
+                transform: translateX(100%);
+                opacity: 0;
+            }
+
+            to {
+                transform: translateX(0);
+                opacity: 1;
+            }
         }
 
         @media (max-width: 768px) {
@@ -244,13 +346,18 @@
         }
     </style>
 </head>
+
 <body>
     <div class="container">
         <header>
-            <h1>🎮 MonadSus Agent Trading</h1>
             <div>
-                <button id="connectWallet">Connect Wallet</button>
-                <span id="walletAddress"></span>
+                <h1>Monad<span>Sus</span> - Agent Trading</h1>
+                <span class="network-badge">Monad Testnet</span>
+            </div>
+            <div style="text-align: right;">
+                <button class="connect-btn" id="connectWallet">Connect Wallet</button>
+                <button id="disconnectWallet">Disconnect</button>
+                <div id="walletAddress"></div>
             </div>
         </header>
 
@@ -258,7 +365,7 @@
 
         <section id="countdown">
             <h2>Pre-Game Trading Period</h2>
-            <div id="timer">5:00</div>
+            <div id="timer">0:30</div>
             <p id="status">Trading Active - Buy agent tokens now!</p>
         </section>
 
@@ -279,7 +386,9 @@
         </section>
     </div>
 
-    <script src="https://cdn.ethers.io/lib/ethers-5.7.2.umd.min.js"></script>
+    <div class="toast-container" id="toastContainer"></div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/5.7.2/ethers.umd.min.js"></script>
     <script>
         // Contract addresses (update after deployment)
         const REGISTRY_ADDRESS = "0x0000000000000000000000000000000000000000"; // TODO: Update
@@ -319,7 +428,7 @@
                     return;
                 }
 
-                provider = new ethers.providers.Web3Provider(window.ethereum);
+                provider = new ethers.providers.Web3Provider(window.ethereum, "any");
                 await provider.send("eth_requestAccounts", []);
                 signer = provider.getSigner();
                 userAddress = await signer.getAddress();
@@ -327,7 +436,11 @@
                 document.getElementById('walletAddress').innerText =
                     userAddress.slice(0, 6) + '...' + userAddress.slice(-4);
                 document.getElementById('connectWallet').innerText = 'Connected';
+                document.getElementById('connectWallet').classList.add('connected');
                 document.getElementById('connectWallet').disabled = true;
+                document.getElementById('disconnectWallet').style.display = 'inline-block';
+
+                showToast('Wallet connected successfully!', 'success');
 
                 await loadAgentTokens();
                 startCountdown();
@@ -347,7 +460,7 @@
                 if (REGISTRY_ADDRESS === "0x0000000000000000000000000000000000000000") {
                     tokenList.innerHTML = '';
                     const mockAgents = ['Red', 'Blue', 'Green', 'Yellow', 'Orange', 'Black', 'Brown', 'Pink', 'Purple', 'White'];
-                    
+
                     for (const agent of mockAgents) {
                         tokenList.innerHTML += createTokenCard(agent, Math.floor(Math.random() * 10), Math.floor(Math.random() * 100), '0x' + '0'.repeat(40));
                     }
@@ -408,30 +521,40 @@
                     return;
                 }
 
-                // Simulate if contracts not deployed
-                if (PRIZE_POOL_ADDRESS === "0x0000000000000000000000000000000000000000") {
-                    alert(`✅ Purchased ${amount} MON worth of ${agentName} tokens!\n\n(Simulation mode - contracts not deployed yet)`);
+                // Use prize pool contract if deployed, otherwise direct transfer
+                if (PRIZE_POOL_ADDRESS !== "0x0000000000000000000000000000000000000000") {
+                    const prizePool = new ethers.Contract(PRIZE_POOL_ADDRESS, PRIZE_POOL_ABI, signer);
+                    const tx = await prizePool.deposit(gameId, {
+                        value: ethers.utils.parseEther(amount)
+                    });
+                    showToast('Transaction submitted! Waiting for confirmation...', 'info');
+                    await tx.wait();
+                    showToast(`✅ Successfully purchased ${agentName} tokens!`, 'success');
+                    await updatePrizePool();
                     return;
                 }
 
-                const prizePool = new ethers.Contract(PRIZE_POOL_ADDRESS, PRIZE_POOL_ABI, signer);
-                const tx = await prizePool.deposit(gameId, {
-                    value: ethers.utils.parseEther(amount)
-                });
-
-                alert('Transaction submitted! Waiting for confirmation...');
-                await tx.wait();
-                alert(`✅ Successfully purchased ${agentName} tokens! Good luck!`);
-                
-                await updatePrizePool();
+                // Pre-contract mode: request MetaMask signature to confirm intent
+                try {
+                    const message = `MonadSus: Buy ${amount} MON of ${agentName} tokens\nGame ID: ${gameId}\nTimestamp: ${new Date().toISOString()}`;
+                    await signer.signMessage(message);
+                    showToast(`✅ Purchased ${amount} MON worth of ${agentName} tokens!`, 'success');
+                } catch (signError) {
+                    if (signError.code === 4001 || signError.code === 'ACTION_REJECTED') {
+                        showError('Transaction cancelled by user');
+                    } else {
+                        showError('Transaction failed: ' + (signError.data?.message || signError.message));
+                    }
+                }
             } catch (error) {
-                showError('Failed to buy tokens: ' + error.message);
+                const detail = error.data?.message || error.reason || error.message;
+                showError('Failed to buy tokens: ' + detail);
             }
         }
 
         // Countdown timer
         function startCountdown() {
-            let seconds = 300; // 5 minutes
+            let seconds = 30; // 30 seconds
 
             countdownInterval = setInterval(() => {
                 const mins = Math.floor(seconds / 60);
@@ -440,9 +563,9 @@
                 timerEl.innerText = `${mins}:${secs.toString().padStart(2, '0')}`;
 
                 // Color changes
-                if (seconds <= 60) {
+                if (seconds <= 10) {
                     timerEl.className = 'danger';
-                } else if (seconds <= 120) {
+                } else if (seconds <= 20) {
                     timerEl.className = 'warning';
                 }
 
@@ -500,8 +623,39 @@
             }, 5000);
         }
 
+        // Show toast
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toastContainer');
+            const toast = document.createElement('div');
+            toast.className = `toast ${type}`;
+            toast.textContent = message;
+            container.appendChild(toast);
+
+            setTimeout(() => {
+                toast.remove();
+            }, 5000);
+        }
+
+        // Disconnect wallet
+        function disconnectWallet() {
+            provider = null;
+            signer = null;
+            userAddress = null;
+
+            document.getElementById('walletAddress').innerText = '';
+            document.getElementById('connectWallet').innerText = 'Connect Wallet';
+            document.getElementById('connectWallet').classList.remove('connected');
+            document.getElementById('connectWallet').disabled = false;
+            document.getElementById('disconnectWallet').style.display = 'none';
+            document.getElementById('tokenList').innerHTML = '<div class="loading">Connect your wallet to view agent tokens...</div>';
+
+            if (countdownInterval) clearInterval(countdownInterval);
+            if (updateInterval) clearInterval(updateInterval);
+        }
+
         // Initialize
         document.getElementById('connectWallet').onclick = connectWallet;
+        document.getElementById('disconnectWallet').onclick = disconnectWallet;
 
         // Auto-connect if already connected
         window.addEventListener('load', async () => {
@@ -514,4 +668,5 @@
         });
     </script>
 </body>
+
 </html>

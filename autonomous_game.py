@@ -81,7 +81,7 @@ class AutonomousGame:
     AUTO_MEETING_INTERVAL = 7200    # ticks (2 min) — fallback meeting
     
     # Pre-game trading period
-    PRE_GAME_TRADING_DURATION = 300  # 5 minutes in seconds
+    PRE_GAME_TRADING_DURATION = 30  # 30 seconds
     PRE_GAME_TRADING_TICKS = PRE_GAME_TRADING_DURATION * 60  # Convert to ticks @ 60 FPS
 
     def __init__(self):
@@ -785,7 +785,7 @@ class AutonomousGame:
         self.pre_game_timer = 0
         self.chain.on_pre_game_trading_start()
         print("\n" + "="*60)
-        print("PRE-GAME TRADING PERIOD: 5 MINUTES")
+        print("PRE-GAME TRADING PERIOD: 30 SECONDS")
         print("Spectators can now buy agent tokens!")
         print("="*60 + "\n")
 

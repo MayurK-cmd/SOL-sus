@@ -17,7 +17,7 @@
         
         # Countdown timer
         timer_font = pg.font.Font(None, 120)
-        timer_color = (255, 200, 50) if remaining_seconds > 60 else (255, 100, 100)
+        timer_color = (255, 200, 50) if remaining_seconds > 10 else (255, 100, 100)
         timer_text = timer_font.render(f"{minutes}:{seconds:02d}", True, timer_color)
         timer_rect = timer_text.get_rect(center=(WIDTH // 2, HEIGHT // 2))
         screen.blit(timer_text, timer_rect)
@@ -27,7 +27,6 @@
         info_lines = [
             "Buy agent tokens now!",
             "Trading will lock when the game starts.",
-            "",
             "Winners' token holders split 90% of prize pool."
         ]
         

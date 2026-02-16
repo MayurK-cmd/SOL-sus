@@ -455,7 +455,12 @@ class BlockchainConnector:
         
         # Initialize Web3 if in live mode
         if self.live_mode:
-            self._init_web3()
+            try:
+                self._init_web3()
+            except (ConnectionError, RuntimeError, ValueError) as e:
+                print(f"  [CHAIN] ⚠️  Blockchain connection failed: {e}")
+                print(f"  [CHAIN] ⚠️  Falling back to simulation mode (game will run offline)")
+                self.live_mode = False
 
     def _init_web3(self):
         """Initialize Web3 connection and contract instances."""

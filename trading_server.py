@@ -4,7 +4,7 @@ Trading Server for MonadSus Token Trading UI.
 Serves the trading UI and provides REST API endpoints for game state.
 """
 
-from flask import Flask, jsonify, send_file, request
+from flask import Flask, jsonify, send_file, send_from_directory, request
 from flask_cors import CORS
 import os
 import json
@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-app = Flask(__name__)
+app = Flask(__name__, static_folder='public', static_url_path='/public')
 CORS(app)  # Enable CORS for MetaMask
 
 # Global game state
@@ -28,6 +28,11 @@ current_game_state = {
 def index():
     """Serve the trading UI."""
     return send_file('token_trading_ui.html')
+
+@app.route('/public/<path:filename>')
+def serve_static(filename):
+    """Serve static files from public directory."""
+    return send_from_directory('public', filename)
 
 @app.route('/api/config')
 def get_config():
