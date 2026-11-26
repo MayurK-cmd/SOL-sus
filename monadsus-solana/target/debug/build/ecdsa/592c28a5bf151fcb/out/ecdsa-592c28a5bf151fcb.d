@@ -1,0 +1,11 @@
+D:\code\web3\monaddotsus\monadsus-solana\target\debug\build\ecdsa/592c28a5bf151fcb\out\ecdsa-592c28a5bf151fcb.d: C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ecdsa-0.17.0\src\lib.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ecdsa-0.17.0\src\recovery.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ecdsa-0.17.0\src\der.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ecdsa-0.17.0\src\hazmat.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ecdsa-0.17.0\src\signing.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ecdsa-0.17.0\src\verifying.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ecdsa-0.17.0\src\../README.md
+
+D:\code\web3\monaddotsus\monadsus-solana\target\debug\build\ecdsa/592c28a5bf151fcb\out\libecdsa-592c28a5bf151fcb.rmeta: C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ecdsa-0.17.0\src\lib.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ecdsa-0.17.0\src\recovery.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ecdsa-0.17.0\src\der.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ecdsa-0.17.0\src\hazmat.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ecdsa-0.17.0\src\signing.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ecdsa-0.17.0\src\verifying.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ecdsa-0.17.0\src\../README.md
+
+C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ecdsa-0.17.0\src\lib.rs:
+C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ecdsa-0.17.0\src\recovery.rs:
+C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ecdsa-0.17.0\src\der.rs:
+C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ecdsa-0.17.0\src\hazmat.rs:
+C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ecdsa-0.17.0\src\signing.rs:
+C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ecdsa-0.17.0\src\verifying.rs:
+C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\ecdsa-0.17.0\src\../README.md:

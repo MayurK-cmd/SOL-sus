@@ -1,0 +1,14 @@
+D:\code\web3\monaddotsus\monadsus-solana\target\debug\build\serde/a36f6cad9a2af3c1\out\serde-a36f6cad9a2af3c1.d: C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\lib.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\integer128.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\mod.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\de.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\ser.rs D:\code\web3\monaddotsus\monadsus-solana\target\debug\build\serde/2fdf3f1a0c023e9c\out/private.rs
+
+D:\code\web3\monaddotsus\monadsus-solana\target\debug\build\serde/a36f6cad9a2af3c1\out\libserde-a36f6cad9a2af3c1.rlib: C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\lib.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\integer128.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\mod.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\de.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\ser.rs D:\code\web3\monaddotsus\monadsus-solana\target\debug\build\serde/2fdf3f1a0c023e9c\out/private.rs
+
+D:\code\web3\monaddotsus\monadsus-solana\target\debug\build\serde/a36f6cad9a2af3c1\out\libserde-a36f6cad9a2af3c1.rmeta: C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\lib.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\integer128.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\mod.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\de.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\ser.rs D:\code\web3\monaddotsus\monadsus-solana\target\debug\build\serde/2fdf3f1a0c023e9c\out/private.rs
+
+C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\lib.rs:
+C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\integer128.rs:
+C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\mod.rs:
+C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\de.rs:
+C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\ser.rs:
+D:\code\web3\monaddotsus\monadsus-solana\target\debug\build\serde/2fdf3f1a0c023e9c\out/private.rs:
+
+# env-dep:OUT_DIR=D:\\code\\web3\\monaddotsus\\monadsus-solana\\target\\debug\\build\\serde/2fdf3f1a0c023e9c\\out
