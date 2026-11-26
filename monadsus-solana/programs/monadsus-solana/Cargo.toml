@@ -1,0 +1,24 @@
+[package]
+name = "monadsus-solana"
+version = "0.1.0"
+description = "MonadSus on Solana + MagicBlock Ephemeral Rollups"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "monadsus_solana"
+
+[features]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+cpi = ["no-entrypoint"]
+default = []
+
+[dependencies]
+# anchor-lang 1.x: SDK 0.16.2 requires "1.0" (>=1.0.0, <2.0.0).
+# Use latest 1.x so anchor-derive-accounts 1.2.2 (already cached) aligns.
+anchor-lang = { version = "1", features = ["init-if-needed"] }
+# ephemeral-rollups-sdk: 0.16.2 — the version pinned in every working engine example.
+# feature "anchor" targets Anchor 1.x (not "anchor-compat" which is for 0.28–0.30.x).
+ephemeral-rollups-sdk = { version = "=0.16.2", features = ["anchor"] }

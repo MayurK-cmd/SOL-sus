@@ -1,0 +1,8 @@
+D:\code\web3\monaddotsus\monadsus-solana\target\debug\build\spl-token-metadata-interface/6c60b7217ef814b4\out\spl_token_metadata_interface-6c60b7217ef814b4.d: C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-metadata-interface-0.8.0\src\lib.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-metadata-interface-0.8.0\src\error.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-metadata-interface-0.8.0\src\instruction.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-metadata-interface-0.8.0\src\state.rs
+
+D:\code\web3\monaddotsus\monadsus-solana\target\debug\build\spl-token-metadata-interface/6c60b7217ef814b4\out\libspl_token_metadata_interface-6c60b7217ef814b4.rmeta: C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-metadata-interface-0.8.0\src\lib.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-metadata-interface-0.8.0\src\error.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-metadata-interface-0.8.0\src\instruction.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-metadata-interface-0.8.0\src\state.rs
+
+C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-metadata-interface-0.8.0\src\lib.rs:
+C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-metadata-interface-0.8.0\src\error.rs:
+C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-metadata-interface-0.8.0\src\instruction.rs:
+C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-metadata-interface-0.8.0\src\state.rs:

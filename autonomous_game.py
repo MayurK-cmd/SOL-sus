@@ -27,7 +27,7 @@ from game import Game
 from sprites import Player, Bot
 from settings import *
 from agent_controller import SimpleAgent
-from blockchain import MonadSusChainIntegration
+from solana_integration import MonadSusChainIntegration
 
 
 # ---------------------------------------------------------------------------
@@ -139,9 +139,9 @@ class AutonomousGame:
         self.event_log: list[str] = []
         
         # Blockchain integration
-        # Set MONAD_LIVE_MODE=1 to enable real blockchain transactions
-        # Requires MONAD_RPC_URL, MONAD_PRIVATE_KEY, and contract addresses
-        live_mode = os.environ.get("MONAD_LIVE_MODE", "").lower() in ("1", "true", "yes")
+        # Set SOLANA_LIVE_MODE=1 to enable real Solana transactions
+        # Requires SOLANA_RPC_URL, SOLANA_KEYPAIR_PATH, MONADSUS_PROGRAM_ID
+        live_mode = os.environ.get("SOLANA_LIVE_MODE", "1").lower() in ("1", "true", "yes")
         self.chain = MonadSusChainIntegration(live_mode=live_mode)
         self.game_id: int | None = None
 
@@ -271,6 +271,7 @@ class AutonomousGame:
         print(f"  [{self.tick // 60:>3}s] [{agent_id}]: {message}")
         # Blockchain event log
         self.chain.logger.log_speak(agent_id, message)
+        self.chain.on_game_tick("SPEAK", agent_id, {"message": message[:128]})
 
     def alive_colours(self):
         return [c for c in self.all_colours if self.entities[c].alive_status]
@@ -388,6 +389,7 @@ class AutonomousGame:
 
         self._log(f"{killer_c} killed {victim_c}!")
         self.chain.logger.log_kill(killer_c, victim_c)
+        self.chain.on_game_tick("KILL", killer_c, {"victim": victim_c})
         return True
 
     # ------------------------------------------------------------------
@@ -425,6 +427,7 @@ class AutonomousGame:
 
         self._log(f"Meeting called by {trigger_colour}!")
         self.chain.logger.log_meeting(trigger_colour)
+        self.chain.on_game_tick("MEETING_START", trigger_colour, {})
 
     def _process_votes(self):
         """Return colour to eject (or None for skip / tie)."""
@@ -455,6 +458,7 @@ class AutonomousGame:
         # Log votes to blockchain
         for voter, target in self.votes.items():
             self.chain.logger.log_vote(voter, target)
+            self.chain.on_game_tick("VOTE", voter, {"target": target})
 
         if ejected:
             self.eject_active = True
@@ -468,6 +472,7 @@ class AutonomousGame:
                 + ("They were the Imposter!" if imp else "They were NOT the Imposter.")
             )
             self.chain.logger.log_eject(ejected, imp)
+            self.chain.on_game_tick("EJECT", ejected, {"was_imposter": imp})
         else:
             self._log("No one was ejected (tie or skip).")
 
