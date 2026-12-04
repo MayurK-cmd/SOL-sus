@@ -1,0 +1,5 @@
+# Cargo and build artifacts
+target/
+
+# Lock file (optional, can be committed if desired)
+# Cargo.lock
