@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -e
 
-export PATH="/home/mayur/.local/share/solana/install/active_release/bin:/home/mayur/.cargo/bin:$PATH"
-source /home/mayur/.cargo/env 2>/dev/null || true
+export PATH="$HOME/.local/share/solana/install/active_release/bin:$HOME/.cargo/bin:$PATH"
+source "$HOME/.cargo/env" 2>/dev/null || true
 
 SOLANA=solana
 KEYGEN=solana-keygen
@@ -12,7 +12,7 @@ echo "=== Anchor CLI ===" && anchor --version
 echo "=== Keypair ===" && $SOLANA address
 echo "=== Balance ===" && $SOLANA balance
 
-cd /home/mayur/monadsus-solana
+cd "$(dirname "$0")/../contracts/monadsus-solana"
 
 echo ""
 echo "=== Building with cargo build-sbf (uses installed platform-tools) ==="

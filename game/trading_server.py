@@ -12,7 +12,9 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-app = Flask(__name__, static_folder='public', static_url_path='/public')
+UI_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'ui')
+
+app = Flask(__name__, static_folder=os.path.join(UI_DIR, 'public'), static_url_path='/public')
 CORS(app)  # Enable CORS for MetaMask
 
 # Global game state
@@ -27,12 +29,12 @@ current_game_state = {
 @app.route('/')
 def index():
     """Serve the trading UI."""
-    return send_file('token_trading_ui.html')
+    return send_file(os.path.join(UI_DIR, 'token_trading_ui.html'))
 
 @app.route('/public/<path:filename>')
 def serve_static(filename):
     """Serve static files from public directory."""
-    return send_from_directory('public', filename)
+    return send_from_directory(os.path.join(UI_DIR, 'public'), filename)
 
 @app.route('/api/config')
 def get_config():

@@ -36,10 +36,10 @@ Imagine **Among Us**, but every single player is an AI agent — making decision
 pip install -r requirements.txt
 
 # Run autonomous agent mode
-python main_autonomous.py
+python game/main_autonomous.py
 
 # Betting UI (separate server)
-python -m http.server 8000
+cd ui && python -m http.server 8000
 ```
 
 | Key | Action |
@@ -231,7 +231,7 @@ Located in `Solanasus-contracts/src/`:
 ### Deploy Contracts
 
 ```bash
-cd Solsus-contracts
+cd contracts/monadsus-contracts
 forge build
 forge script script/Deploy.s.sol --rpc-url <SOLANA_RPC> --broadcast
 ```
