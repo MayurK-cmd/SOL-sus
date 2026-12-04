@@ -38,7 +38,10 @@ pip install -r requirements.txt
 # Run autonomous agent mode
 python game/main_autonomous.py
 
-# Betting UI (separate server)
+# Web version (play / spectate / bet in the browser)
+cd game/web && npm install && npm run dev
+
+# Betting UI (legacy standalone page)
 cd ui && python -m http.server 8000
 ```
 
