@@ -1,4 +1,0 @@
-    Checking monadsus-solana v0.1.0 (D:\code\web3\monaddotsus\monadsus-solana\programs\monadsus-solana)
-error: could not compile `monadsus-solana` (lib) due to 2 previous errors; 20 warnings emitted
-warning: build failed, waiting for other jobs to finish...
-error: could not compile `monadsus-solana` (lib test) due to 2 previous errors; 20 warnings emitted
