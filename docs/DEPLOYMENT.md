@@ -22,7 +22,7 @@ To use **live mode** with real blockchain:
 
 ### 3. Start Trading Server
 ```bash
-python trading_server.py
+python game/trading_server.py
 ```
 
 Server will start on http://localhost:8000
@@ -30,7 +30,7 @@ Server will start on http://localhost:8000
 ### 4. Start Game
 ```bash
 # In a new terminal
-python main_autonomous.py
+python game/main_autonomous.py
 ```
 
 ### 5. Access Trading UI
@@ -71,13 +71,13 @@ forge script script/DeployPersistentTokenization.s.sol \
 
 ### Test 1: Imports
 ```bash
-python -c "import blockchain; import tokenization; import openclaw_agent; print('✅ All imports successful')"
+cd game && python -c "import settings, blockchain, tokenization, openclaw_agent; print('✅ All imports successful')"
 ```
 
 ### Test 2: Simulation Mode
 ```bash
 # Make sure MONAD_LIVE_MODE=0 in .env
-python main_autonomous.py
+python game/main_autonomous.py
 ```
 
 **Expected**:
@@ -88,7 +88,7 @@ python main_autonomous.py
 
 ### Test 3: Trading UI
 ```bash
-python trading_server.py
+python game/trading_server.py
 # Open http://localhost:8000
 # Click "Connect Wallet"
 # View agent tokens
@@ -101,7 +101,7 @@ python trading_server.py
 # LLM_PROVIDER=openai
 # OPENAI_API_KEY=sk-...
 
-python main_autonomous.py
+python game/main_autonomous.py
 ```
 
 **Expected**:
@@ -115,7 +115,7 @@ python main_autonomous.py
 
 - [ ] Dependencies installed (`pip install -r requirements.txt`)
 - [ ] `.env` configured
-- [ ] Trading server running (`python trading_server.py`)
+- [ ] Trading server running (`python game/trading_server.py`)
 - [ ] Game tested in simulation mode
 - [ ] (Optional) Contracts deployed to testnet
 - [ ] (Optional) Live mode tested
