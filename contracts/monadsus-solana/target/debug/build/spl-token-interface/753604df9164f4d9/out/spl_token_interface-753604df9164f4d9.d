@@ -1,9 +1,0 @@
-D:\code\web3\monaddotsus\monadsus-solana\target\debug\build\spl-token-interface/753604df9164f4d9\out\spl_token_interface-753604df9164f4d9.d: C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-interface-2.0.0\src\lib.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-interface-2.0.0\src\error.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-interface-2.0.0\src\instruction.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-interface-2.0.0\src\native_mint.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-interface-2.0.0\src\state.rs
-
-D:\code\web3\monaddotsus\monadsus-solana\target\debug\build\spl-token-interface/753604df9164f4d9\out\libspl_token_interface-753604df9164f4d9.rmeta: C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-interface-2.0.0\src\lib.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-interface-2.0.0\src\error.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-interface-2.0.0\src\instruction.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-interface-2.0.0\src\native_mint.rs C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-interface-2.0.0\src\state.rs
-
-C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-interface-2.0.0\src\lib.rs:
-C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-interface-2.0.0\src\error.rs:
-C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-interface-2.0.0\src\instruction.rs:
-C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-interface-2.0.0\src\native_mint.rs:
-C:\Users\mayur\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\spl-token-interface-2.0.0\src\state.rs:
