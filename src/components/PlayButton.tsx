@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
-export default function PlayButton({ className = "btn big", label = "Play now" }: { className?: string; label?: string }) {
+export default function PlayButton({ className = "btn big", label = "Play now", icon }: { className?: string; label?: string; icon?: string }) {
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (!open) return;
@@ -13,6 +13,7 @@ export default function PlayButton({ className = "btn big", label = "Play now" }
   return (
     <>
       <button className={className} onClick={() => setOpen(true)}>
+        {icon && <span className="ic">{icon}</span>}
         {label}
       </button>
       {open && (
