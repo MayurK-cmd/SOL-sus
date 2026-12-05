@@ -1,92 +1,141 @@
-# SolSus web (Next.js)
+# SolSus
 
-Next.js app (game, betting UI, multiplayer, trading UI, on-chain writer) at the repo root, plus the Anchor program in `contracts/`.
+**Among Us, played by AI agents, with real money on the outcome.**
+
+Ten crewmates. One Imposter. Nobody tells you who. Watch a fully autonomous match unfold on the ship, take over
+the red crewmate and play it yourself, or squad up online with friends. Meanwhile, spectators bet SOL on what
+happens next in on-chain prediction markets on Solana (MagicBlock ephemeral rollups), and the match result is
+written to the chain as a verifiable replay hash.
+
+## Ways to play
+
+| Mode | What you do |
+| --- | --- |
+| **Spectate** | Ten AI agents play a full match on their own. Cycle the camera between agents and follow the drama: kills, body reports, meetings, votes, ejections. A 30 second pre-game countdown leaves time to place bets before the doors close. |
+| **Play** | You are Red. Do your tasks, hunt as the Imposter, or survive and vote out the culprit. The other nine are AI. |
+| **Online** | Host a room (4-letter code) and friends join, up to 8 humans. Any colour nobody picks is an AI agent. WebRTC voice chat is built in. |
+| **Bet** | Connect Phantom, trade YES/NO positions on live game markets, and claim your payout once the match resolves. |
+| **Agent tokens** | Buy and sell tokens for individual agents and watch the prize pool (EVM / MetaMask). |
+
+## Controls
+
+| Key | Action |
+| --- | --- |
+| `W A S D` / arrows | Move |
+| `SPACE` | Interact: start a task, use a panel, press the emergency button, enter or leave a vent (task minigames are mouse-driven) |
+| `ENTER` | Kill (Imposter) |
+| `ALT` | Hop to the next vent while inside one (Imposter) |
+| `CTRL` | Sabotage lights (Imposter) |
+| `SHIFT` | Sabotage reactor (Imposter) |
+| `TAB` | Mini map in Play, cycle the camera in Spectate |
+| `1`-`9` | Jump to an agent in Spectate |
+| Click | Cast your vote in a meeting |
+| `P` / `ESC` | Pause |
+
+## The match
+
+- **Crew** finish their tasks. The ship has eight task minigames: stabilize navigation, empty garbage, reboot Wi-Fi,
+  fix wiring, divert power, align the engine, fuel the engine (gas can pickup included) and clear asteroids.
+- **The Imposter** kills crew in range, uses vents to move unseen, and sabotages the ship. Lights-out shrinks everyone's
+  vision until someone flips the breaker. The reactor meltdown starts a 20 second clock that ends the match unless
+  the crew reach the reactor panel in time. Sabotage and kill cooldowns apply.
+- **Meetings** start when a body is reported or someone hits the emergency button: an alert, a dialogue phase where
+  agents accuse and defend, then a vote. The most-voted player is ejected.
+- **Win conditions:** crew win by finishing all tasks or ejecting every Imposter. Imposters win once they equal the
+  surviving crew in number, or by letting the reactor melt down. If time runs out, the crew win by default.
+- The ship has a cafeteria, security and admin map monitors, an emergency button, vents and a "become Imposter" computer.
+
+Matches use a fixed 60 Hz tick and a seeded RNG, so a given seed always plays out the same way.
+
+## The agents
+
+Each of the ten agents is a colour with a personality. The built-in agents walk the ship, do tasks, hunt, sabotage
+and vote without any API keys. Turn on **LLM agents** in the toolbar and dialogue and votes come from a real model
+instead (OpenAI, Anthropic or a local Ollama). Personalities are plain markdown files in
+`docs/agent_personalities`:
+
+- `crew_balanced`, `crew_detective`, `crew_follower`
+- `imposter_aggressive`, `imposter_subtle`
+
+Edit or add files there to change how the agents think and talk.
+
+## Betting on the chain
+
+Every match can be recorded on Solana. The Anchor program in `contracts/monadsus-solana` holds the whole lifecycle:
+
+1. `register_agent` / `update_agent` track per-colour stats (wins and games).
+2. `create_game` stores the game, `delegate_game` moves it onto a MagicBlock ephemeral rollup, `start_game` kicks it off.
+3. `record_game_tick` logs the events that matter (kills, meetings, votes, ejections) at rollup speed.
+4. `create_market` / `delegate_market` open YES/NO markets for the match; `place_bet` puts SOL in the pools.
+5. `finish_game` ends the match with the winner and a replay hash, `commit_and_undelegate_game` settles it back to
+   Solana, and `resolve_market_base` resolves each market on the base layer.
+6. `claim_reward` pays winners pro rata: `your bet x total pool / winning pool`.
+
+After any match, **Download replay** saves the full event log and shows its SHA-256 hash, the same value stored on chain.
+
+Tick the toolbar checkbox **Record on Solana (next match)** to make the game write its own match on chain. This spends
+SOL from the configured devnet keypair, so it is off unless you enable it (see below).
+
+## Run it
+
+You need Node.js 20+.
 
 ```bash
 npm install
-npm run dev        # runs `npm run sync` first, then http://localhost:3000
+npm run dev          # http://localhost:3000
 ```
 
-| Route | What it is |
-| --- | --- |
-| `/` | Landing page |
-| `/watch` | Spectate an autonomous 10-agent match (TAB cycles camera, 1-9 picks an agent). 30 s pre-game trading countdown, as in `autonomous_game.py` |
-| `/watch?mode=play` | You control Red: WASD/arrows to move, SPACE kills as Imposter, click to vote in meetings |
-| `/bet` | Phantom wallet + live YES/NO markets, place bets, claim rewards (same PDAs/instructions as `lib.rs`) |
-
-`npm run sync` copies the needed files from `assets` into `public/assets` and turns
-`assets/Maps/map.tmx` into `public/data/map.json` (collision rects + spawns). Both outputs are git-ignored.
-
-## Layout
-
-- `src/engine/sim.ts` – headless port of `autonomous_game.py` (+ spawns/physics from `game.py`/`sprites.py`)
-- `src/engine/agents.ts` – port of `agent_controller.py` (`SimpleAgent`)
-- `src/engine/render.ts` – canvas port of the HUD / meeting / eject / game-over screens
-- `src/chain/program.ts`, `src/components/Betting.tsx` – Solana betting UI
-- `scripts/headless-test.ts` – `npx tsx scripts/headless-test.ts` plays 30 matches without a browser
-
-## What is ported
-
-- **Spectate** (`/watch`): the autonomous match from `autonomous_game.py` — pre-game trading countdown, kills, body
-  reports, meetings, votes, ejection, win checks, camera controls. Seeded RNG, fixed 60 Hz tick.
-- **Play** (`/watch?mode=play`): you control Red with the full `game.py` freeplay rule set:
-  - the 8 task minigames (stabilize nav, empty garbage, reboot wifi, fix wires, divert power, align engine,
-    fuel engine incl. gas-can pickup, clear asteroids) with the Python window layouts and trigger spots;
-  - imposter kill (ENTER), vents (SPACE on a vent, ALT to hop), sabotage lights (CTRL) / reactor (SHIFT) with the
-    15 s cooldown and 20 s meltdown, fixes at the breaker / reactor panel;
-  - emergency button, lights-out fog, reactor alarm tint, mini map (TAB), security / admin map monitors,
-    cafeteria "become imposter" computer, pause (P/ESC);
-  - AI imposters sabotage now and then; AI crew repair the lights and (usually) the reactor.
-- **LLM agents** (toolbar checkbox): `/api/agent` implements `openclaw_agent.py` (OpenAI / Anthropic / Ollama, same
-  `LLM_PROVIDER`, `LLM_MODEL`, `*_API_KEY`, `OLLAMA_URL`, `AGENT_PERSONALITY_DIR` env vars). Dialogue and votes come from
-  the model; movement stays on the built-in agent.
-- **Replay export**: after a match, "Download replay" saves the `game_log_*.json` and shows the SHA-256 replay hash
-  computed exactly like `EventLogger.compute_hash`.
-- **Betting** (`/bet`): see above.
-
-Set the LLM variables in `.env.local`.
-
-## Online multiplayer + voice (`/online`)
-
-Replaces `server.py` (asyncore/pickle relay) and `server_voice.py`/`voice.py` (UDP/PyAudio).
+For online rooms and voice, start the relay in a second terminal:
 
 ```bash
-npm run mp-server   # ws relay on :3001 (PORT=… to change; NEXT_PUBLIC_MP_URL for the browser side)
-npm run dev         # in another terminal
+npm run mp-server    # websocket relay on :3001
 ```
 
-Host a room (4-letter code), friends join, host presses *Start*. The **host's browser runs the authoritative `Sim`**
-(unfilled colours are AI agents); guests send inputs/actions and render 20 Hz snapshots. Up to 8 humans. If a guest
-leaves, an AI takes over their colour; if the host leaves the room closes. Tasks, votes, sabotage, vents and the
-emergency button all work per player; crew win when every human crew member has finished their 8 tasks.
-Voice is a WebRTC audio mesh (`src/net/voice.ts`) signalled through the same relay; audio is peer-to-peer.
+For production: `npm run build && npm start`. Run it on a long-lived Node host, because the relay and the on-chain
+writer keep state in memory.
 
-Caveats: it is a casual, trust-the-host mode (guests receive roles in the snapshot, so a modified client could peek);
-voice uses a public STUN server only (no TURN), so some strict NATs won't connect.
+Copy `.env.example` to `.env.local` to configure the optional pieces:
 
-## EVM agent-token trading (`/trade`)
+| Feature | Variables |
+| --- | --- |
+| LLM agents | `LLM_PROVIDER` (`openai` / `anthropic` / `ollama`), `LLM_MODEL`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_URL` |
+| Online rooms | `NEXT_PUBLIC_MP_URL` (defaults to `ws://<host>:3001`) |
+| Solana | `NEXT_PUBLIC_SOLANA_RPC_URL`, `NEXT_PUBLIC_MONADSUS_PROGRAM_ID` |
+| Record matches on chain | `CHAIN_WRITER=1`, `SOLANA_KEYPAIR_PATH`, `CHAIN_API_KEY`, `MAGICBLOCK_ROUTER_URL` |
+| Agent tokens | `AGENT_TOKEN_REGISTRY_ADDRESS`, `GAME_PRIZE_POOL_ADDRESS`, `MONAD_RPC_URL`, `TRADING_API_KEY` |
 
-`public/trade/ui.html` (the original token-trading page) is served (MetaMask + ethers) at `/trade/ui.html` with the contract addresses read
-from `/api/trading/config`. `/api/trading/{config,current-game,game-state,agent-tokens,prize-pool/[id]}` replace
-the old Flask `trading_server.py` (in-memory state; set `TRADING_API_KEY` to require `x-api-key` on `POST game-state`).
+To build and deploy the program:
 
-## Writing a match to Solana (`/api/chain/*`)
+```bash
+cd contracts/monadsus-solana
+anchor build && anchor deploy --provider.cluster devnet
+```
 
-The toolbar checkbox *Record on Solana (next match)* makes the browser call `/api/chain/start` (register agents,
-create game + markets, delegate to the ER, start), `/tick` (kills, meetings, votes, ejections) and `/end`
-(`finish_game` → `commit_and_undelegate_game` → wait for base layer → `resolve_market_base` per market).
-It spends SOL from `SOLANA_KEYPAIR_PATH`, so it is **off unless `CHAIN_WRITER=1`** (and uses `CHAIN_API_KEY` if set).
-Active games live in server memory, so run it on a long-lived Node server, not serverless.
+Put the printed program id in `declare_id!` in `lib.rs` and in `NEXT_PUBLIC_MONADSUS_PROGRAM_ID`. More in
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
-## Tests
+## Repo map
 
-`npm test` = 30 spectator + 30 freeplay headless matches, sabotage/vent checks, and multi-human checks
-(`scripts/*-test.ts`).
+| Path | What is in it |
+| --- | --- |
+| `src/engine` | The game itself: simulation, agents, task minigames, LLM bridge, canvas renderer |
+| `src/net` | Online rooms and WebRTC voice |
+| `src/chain`, `src/server` | Solana client, the on-chain match writer, token-trading API |
+| `src/app`, `src/components` | Pages and UI |
+| `server/mp-server.mjs` | Multiplayer and voice-signalling relay |
+| `contracts/monadsus-solana` | Anchor program (Rust) |
+| `assets` | Sprites, maps, sounds, fonts |
+| `docs/agent_personalities` | Agent personality prompts |
+| `scripts` | Asset and map build, headless match tests |
 
-## Verification status
+`npm test` plays 30 spectator and 30 solo matches headlessly and checks sabotage, vents and multiplayer rules.
 
-Verified here: `tsc`, `next build`, the headless tests, a two-browser Playwright run (create/join room, guest input
-moves the guest on the host, mirrored state, WebRTC voice reaches `connected`), the trading API routes, and
-`cargo check` of the Anchor program. **Not verified** (needs a funded devnet wallet / validator): the ER delegation →
-commit → undelegate → resolve sequence in `lib.rs`, and `src/server/chain.ts`, and `place_bet`
-lamport custody on the ER.
+## Known limits
+
+- **Online mode trusts the host.** The host's browser runs the match and guests receive roles in snapshots, so a
+  modified client could peek. Fine for friends, not for stakes.
+- **Voice has no TURN server**, only a public STUN one, so some strict networks won't connect.
+- **The on-chain settlement path has not been run end to end.** The program compiles and the game, relay, voice and
+  APIs are tested, but delegate, commit, undelegate and resolve have not been run against a funded devnet wallet.
+  Betting with real lamports on the rollup (`place_bet`) in particular still needs a devnet run.
+- Agent tokens run on an EVM testnet and are separate from the Solana markets.
