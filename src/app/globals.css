@@ -83,3 +83,26 @@ header.top { display: flex; justify-content: space-between; align-items: center;
 .toasts { position: fixed; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 10px; z-index: 50; }
 .toast { padding: 12px 18px; border-radius: 8px; background: #223; border-left: 4px solid #668; max-width: 360px; font-size: 14px; }
 .toast.success { border-color: #00d9a5; } .toast.error { border-color: #e94560; }
+
+/* Home page Pinterest background */
+.home-bg {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background: #0b0b14;
+}
+.home-bg iframe {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  border: 0;
+  transform: translate(-50%, -50%) scale(4);
+  transform-origin: center;
+}
+.home-bg-dim {
+  position: absolute;
+  inset: 0;
+  background: rgba(8, 8, 16, 0.65);
+}
