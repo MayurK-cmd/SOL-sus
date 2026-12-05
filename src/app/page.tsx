@@ -2,6 +2,18 @@ import Link from "next/link";
 
 export default function Home() {
   return (
+    <>
+    <div className="home-bg" aria-hidden="true">
+      <iframe
+        src="https://assets.pinterest.com/ext/embed.html?id=814377545116667050"
+        width={450}
+        height={354}
+        frameBorder={0}
+        scrolling="no"
+        tabIndex={-1}
+      />
+      <div className="home-bg-dim" />
+    </div>
     <div className="container">
       <header className="top">
         <div>
@@ -41,5 +53,6 @@ export default function Home() {
         </Link>
       </div>
     </div>
+    </>
   );
 }
