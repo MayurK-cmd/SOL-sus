@@ -1,5 +1,6 @@
 use anchor_lang::prelude::*;
-use ephemeral_rollups_sdk::anchor::{delegate, ephemeral};
+use ephemeral_rollups_sdk::anchor::{commit, delegate, ephemeral};
+use ephemeral_rollups_sdk::ephem::commit_and_undelegate_accounts;
 use ephemeral_rollups_sdk::cpi::{DelegateConfig, delegate_account, DelegateAccounts};
 
 // Valid placeholder — replace with the real ID after `anchor deploy` prints it.
@@ -150,10 +151,23 @@ pub mod monadsus_solana {
         yes: bool,
         amount_lamports: u64,
     ) -> Result<()> {
-        let market = &mut ctx.accounts.market_state;
-        require!(!market.resolved, MonadSusError::MarketAlreadyResolved);
+        require!(!ctx.accounts.market_state.resolved, MonadSusError::MarketAlreadyResolved);
         require!(amount_lamports > 0, MonadSusError::ZeroAmount);
 
+        // Custody: move the stake into the market PDA so `claim_reward` payouts are backed
+        // by real lamports (previously only the pool counters were updated).
+        anchor_lang::system_program::transfer(
+            CpiContext::new(
+                ctx.accounts.system_program.key(),
+                anchor_lang::system_program::Transfer {
+                    from: ctx.accounts.bettor.to_account_info(),
+                    to: ctx.accounts.market_state.to_account_info(),
+                },
+            ),
+            amount_lamports,
+        )?;
+
+        let market = &mut ctx.accounts.market_state;
         let record = &mut ctx.accounts.bet_record;
         if record.bettor == Pubkey::default() {
             record.bettor = ctx.accounts.bettor.key();
@@ -196,6 +210,32 @@ pub mod monadsus_solana {
         gs.imposter_colour = imposter_colour.clone();
         gs.winner = winner.clone();
         emit!(GameFinished { game_id, imposter_colour, winner, outcomes });
+        Ok(())
+    }
+
+    /// ER: schedule commit + undelegate of the GameState (and every market PDA passed as
+    /// remaining accounts) back to the base layer. Call AFTER `finish_game` confirms on the ER.
+    pub fn commit_and_undelegate_game<'info>(
+        ctx: Context<'info, CommitGame<'info>>,
+    ) -> Result<()> {
+        require!(
+            ctx.accounts.game_state.status == GameStatus::Finished,
+            MonadSusError::WrongStatus
+        );
+        require!(
+            ctx.accounts.game_state.resolver == ctx.accounts.payer.key(),
+            MonadSusError::NotResolver
+        );
+        ctx.accounts.game_state.exit(&crate::ID)?;
+        let game_info = ctx.accounts.game_state.to_account_info();
+        let mut infos = vec![&game_info];
+        for a in ctx.remaining_accounts.iter() {
+            infos.push(a);
+        }
+        let payer = ctx.accounts.payer.to_account_info();
+        let magic_ctx = ctx.accounts.magic_context.to_account_info();
+        let magic_prog = ctx.accounts.magic_program.to_account_info();
+        commit_and_undelegate_accounts(&payer, infos, &magic_ctx, &magic_prog, None)?;
         Ok(())
     }
 
@@ -432,6 +472,15 @@ pub struct FinishGame<'info> {
     #[account(mut, seeds = [b"game", game_id.to_le_bytes().as_ref()], bump = game_state.bump)]
     pub game_state: Account<'info, GameState>,
     pub authority: Signer<'info>,
+}
+
+#[commit]
+#[derive(Accounts)]
+pub struct CommitGame<'info> {
+    #[account(mut)]
+    pub payer: Signer<'info>,
+    #[account(mut)]
+    pub game_state: Account<'info, GameState>,
 }
 
 #[derive(Accounts)]

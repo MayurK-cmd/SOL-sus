@@ -1,0 +1,31 @@
+{
+  "name": "solsus",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "sync": "node scripts/sync-assets.mjs && node scripts/build-map.mjs",
+    "predev": "npm run sync",
+    "prebuild": "npm run sync",
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "mp-server": "node server/mp-server.mjs",
+    "test": "tsx scripts/headless-test.ts && tsx scripts/abilities-test.ts && tsx scripts/multi-test.ts"
+  },
+  "dependencies": {
+    "@solana/web3.js": "^1.95.3",
+    "next": "^15.1.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/ws": "^8.18.2",
+    "tsx": "^4.23.15",
+    "typescript": "^5.6.0"
+  }
+}
