@@ -124,7 +124,7 @@ export default function Betting() {
       <header className="top">
         <div>
           <Link href="/" className="logo">
-            Monad<span>Sus</span>
+            Sol<span>Sus</span>
           </Link>
           <span className="network-badge">Solana · MagicBlock devnet</span>
         </div>

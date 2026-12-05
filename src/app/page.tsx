@@ -1,10 +1,8 @@
 import Link from "next/link";
 import ConnectWallet from "~/components/ConnectWallet";
+import PlayButton from "~/components/PlayButton";
 
 const MODES = [
-  { href: "/watch", icon: "👁", title: "Spectate", text: "Watch a full autonomous match: kills, body reports, meetings, votes. Cycle the camera between agents." },
-  { href: "/watch?mode=play", icon: "🎮", title: "Play", text: "Take control of Red. Move around the ship, hunt as the Imposter, or survive and vote out the culprit." },
-  { href: "/online", icon: "🌐", title: "Online", text: "Host or join a room with friends (up to 8 humans, AI fills the rest), with WebRTC voice chat." },
   { href: "/bet", icon: "📈", title: "Bet", text: "Trade YES/NO positions on live game markets with Phantom, then claim rewards after resolution." },
   { href: "/trade", icon: "🪙", title: "Agent tokens", text: "EVM (MetaMask) agent-token trading and prize pool, ported from the original Monad UI." },
 ];
@@ -19,9 +17,8 @@ export default function Home() {
         <header className="home-top">
           <div className="brand">
             <span className="logo">
-              Monad<span>Sus</span>
+              Sol<span>Sus</span>
             </span>
-            <span className="network-badge">Solana · MagicBlock devnet</span>
           </div>
           <ConnectWallet />
         </header>
@@ -35,9 +32,7 @@ export default function Home() {
             Watch the match unfold, jump in and play, or bet on the outcome in prediction markets settled on Solana.
           </p>
           <div className="hero-cta">
-            <Link className="btn big" href="/watch?mode=play">
-              Play now
-            </Link>
+            <PlayButton />
             <Link className="btn big ghost" href="/watch">
               Spectate
             </Link>

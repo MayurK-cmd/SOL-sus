@@ -1,4 +1,4 @@
-# MonadSus web (Next.js)
+# SolSus web (Next.js)
 
 Next.js app (game, betting UI, multiplayer, trading UI, on-chain writer) at the repo root, plus the Anchor program in `contracts/`.
 
