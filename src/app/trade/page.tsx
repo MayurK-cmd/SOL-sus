@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-export const metadata = { title: "SolSus — Agent token trading" };
+export const metadata = { title: "SolSus" };
 
 /** EVM (MetaMask/ethers) agent-token trading UI — served from public/trade/ui.html. */
 export default function TradePage() {

@@ -123,8 +123,9 @@ export default function Betting() {
     <div className="container">
       <header className="top">
         <div>
-          <Link href="/" className="logo">
-            Sol<span>Sus</span>
+          <Link href="/" className="logo-img" aria-label="SolSus home">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/logo.png" alt="SolSus" />
           </Link>
           <span className="network-badge">Solana · MagicBlock devnet</span>
         </div>
