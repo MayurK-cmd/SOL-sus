@@ -8,9 +8,10 @@ export default function Home() {
       <div className="lp-art" aria-hidden="true" />
 
       <aside className="lp-side">
-        <div className="lp-mark">
-          S<span>S</span>
-        </div>
+        <Link className="lp-mark" href="/" aria-label="SolSus home">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo.png" alt="SolSus" />
+        </Link>
         <nav className="lp-nav">
           <Link className="side-link" href="/bet">
             <span className="ic">📈</span>Bet
