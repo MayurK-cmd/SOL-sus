@@ -84,25 +84,39 @@ header.top { display: flex; justify-content: space-between; align-items: center;
 .toast { padding: 12px 18px; border-radius: 8px; background: #223; border-left: 4px solid #668; max-width: 360px; font-size: 14px; }
 .toast.success { border-color: #00d9a5; } .toast.error { border-color: #e94560; }
 
-/* Home page Pinterest background */
+/* Home page background */
 .home-bg {
   position: fixed;
   inset: 0;
   z-index: -1;
-  overflow: hidden;
   pointer-events: none;
-  background: #0b0b14;
-}
-.home-bg iframe {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  border: 0;
-  transform: translate(-50%, -50%) scale(4);
-  transform-origin: center;
+  background: #0b0b14 url("/bg.gif") center / cover no-repeat;
 }
 .home-bg-dim {
   position: absolute;
   inset: 0;
-  background: rgba(8, 8, 16, 0.65);
+  background: rgba(8, 8, 16, 0.55);
 }
+
+/* Home page */
+.home-top { display: flex; justify-content: space-between; align-items: center; padding: 18px 0; }
+.brand { display: flex; align-items: baseline; gap: 4px; }
+.wallet { position: relative; }
+.wallet-btn { display: inline-flex; align-items: center; gap: 10px; padding: 10px 20px; border-radius: 999px; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.08); backdrop-filter: blur(10px); color: #fff; font-size: 15px; font-weight: 600; cursor: pointer; transition: background .2s, border-color .2s, transform .2s; }
+.wallet-btn:hover { background: rgba(255,255,255,.16); transform: translateY(-1px); }
+.wallet-btn.on { border-color: #14f195; color: #14f195; font-family: ui-monospace, Consolas, monospace; }
+.wallet-dot { width: 9px; height: 9px; border-radius: 50%; background: #888; }
+.wallet-btn.on .wallet-dot { background: #14f195; box-shadow: 0 0 8px #14f195; }
+.wallet-err { position: absolute; right: 0; top: 110%; width: 260px; font-size: 12px; color: #ff9f9f; background: rgba(20,10,20,.9); padding: 8px 12px; border-radius: 8px; }
+.home .hero { padding: 90px 0 50px; }
+.eyebrow { display: inline-block; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: #14f195; background: rgba(20,241,149,.1); border: 1px solid rgba(20,241,149,.3); padding: 6px 14px; border-radius: 999px; margin-bottom: 22px; }
+.home .hero h1 { font-size: clamp(36px, 6vw, 68px); line-height: 1.05; letter-spacing: -.02em; text-shadow: 0 4px 30px rgba(0,0,0,.6); margin-bottom: 18px; }
+.home .hero h1 em { font-style: normal; background: linear-gradient(90deg, #e94560, #ff9f6b); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.home .hero p { font-size: 18px; color: #ccd; }
+.hero-cta { display: flex; gap: 14px; justify-content: center; margin-top: 34px; }
+.btn.big { padding: 15px 38px; font-size: 18px; font-weight: 600; border-radius: 12px; display: inline-block; }
+.btn.big:hover { text-decoration: none; }
+.home .cards { margin-top: 20px; padding-bottom: 40px; }
+.home .card { background: rgba(15,15,30,.55); backdrop-filter: blur(12px); transition: transform .2s, border-color .2s, background .2s; }
+.home .card:hover { border-color: rgba(233,69,96,.6); background: rgba(25,20,40,.7); }
+.card-icon { font-size: 28px; margin-bottom: 10px; }
