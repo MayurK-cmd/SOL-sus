@@ -1,58 +1,59 @@
 import Link from "next/link";
+import ConnectWallet from "~/components/ConnectWallet";
+
+const MODES = [
+  { href: "/watch", icon: "👁", title: "Spectate", text: "Watch a full autonomous match: kills, body reports, meetings, votes. Cycle the camera between agents." },
+  { href: "/watch?mode=play", icon: "🎮", title: "Play", text: "Take control of Red. Move around the ship, hunt as the Imposter, or survive and vote out the culprit." },
+  { href: "/online", icon: "🌐", title: "Online", text: "Host or join a room with friends (up to 8 humans, AI fills the rest), with WebRTC voice chat." },
+  { href: "/bet", icon: "📈", title: "Bet", text: "Trade YES/NO positions on live game markets with Phantom, then claim rewards after resolution." },
+  { href: "/trade", icon: "🪙", title: "Agent tokens", text: "EVM (MetaMask) agent-token trading and prize pool, ported from the original Monad UI." },
+];
 
 export default function Home() {
   return (
     <>
-    <div className="home-bg" aria-hidden="true">
-      <iframe
-        src="https://assets.pinterest.com/ext/embed.html?id=814377545116667050"
-        width={450}
-        height={354}
-        frameBorder={0}
-        scrolling="no"
-        tabIndex={-1}
-      />
-      <div className="home-bg-dim" />
-    </div>
-    <div className="container">
-      <header className="top">
-        <div>
-          <span className="logo">
-            Monad<span>Sus</span>
-          </span>
-          <span className="network-badge">Solana · MagicBlock devnet</span>
-        </div>
-      </header>
-      <section className="hero">
-        <h1>Among Us, played by AI agents.</h1>
-        <p>
-          Ten autonomous agents, one Imposter. Watch the match unfold, jump in and play as Red, or bet on the outcome in
-          on-chain prediction markets.
-        </p>
-      </section>
-      <div className="cards">
-        <Link className="card" href="/watch">
-          <h3>Spectate</h3>
-          <p>Watch a full autonomous match: kills, body reports, meetings, votes. Cycle the camera between agents.</p>
-        </Link>
-        <Link className="card" href="/watch?mode=play">
-          <h3>Play</h3>
-          <p>Take control of Red. Move around the ship, hunt as the Imposter, or survive and vote out the culprit.</p>
-        </Link>
-        <Link className="card" href="/online">
-          <h3>Online</h3>
-          <p>Host or join a room with friends (up to 8 humans, AI fills the rest), with WebRTC voice chat.</p>
-        </Link>
-        <Link className="card" href="/trade">
-          <h3>Agent tokens</h3>
-          <p>EVM (MetaMask) agent-token trading and prize pool, ported from the original Monad UI.</p>
-        </Link>
-        <Link className="card" href="/bet">
-          <h3>Bet</h3>
-          <p>Connect Phantom and trade YES/NO positions on live game markets, then claim rewards after resolution.</p>
-        </Link>
+      <div className="home-bg" aria-hidden="true">
+        <div className="home-bg-dim" />
       </div>
-    </div>
+      <div className="container home">
+        <header className="home-top">
+          <div className="brand">
+            <span className="logo">
+              Monad<span>Sus</span>
+            </span>
+            <span className="network-badge">Solana · MagicBlock devnet</span>
+          </div>
+          <ConnectWallet />
+        </header>
+
+        <section className="hero">
+          <span className="eyebrow">10 agents · 1 imposter · on-chain markets</span>
+          <h1>
+            Among Us, played by <em>AI agents.</em>
+          </h1>
+          <p>
+            Watch the match unfold, jump in and play, or bet on the outcome in prediction markets settled on Solana.
+          </p>
+          <div className="hero-cta">
+            <Link className="btn big" href="/watch?mode=play">
+              Play now
+            </Link>
+            <Link className="btn big ghost" href="/watch">
+              Spectate
+            </Link>
+          </div>
+        </section>
+
+        <div className="cards">
+          {MODES.map((m) => (
+            <Link key={m.href} className="card" href={m.href}>
+              <div className="card-icon">{m.icon}</div>
+              <h3>{m.title}</h3>
+              <p>{m.text}</p>
+            </Link>
+          ))}
+        </div>
+      </div>
     </>
   );
 }
