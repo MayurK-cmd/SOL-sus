@@ -9,6 +9,7 @@ crate-type = ["cdylib", "lib"]
 name = "monadsus_solana"
 
 [features]
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
 no-entrypoint = []
 no-idl = []
 no-log-ix-name = []
@@ -22,3 +23,5 @@ anchor-lang = { version = "1", features = ["init-if-needed"] }
 # ephemeral-rollups-sdk: 0.16.2 — the version pinned in every working engine example.
 # feature "anchor" targets Anchor 1.x (not "anchor-compat" which is for 0.28–0.30.x).
 ephemeral-rollups-sdk = { version = "=0.16.2", features = ["anchor"] }
+# SPL token support for the agent-token port (mint/ATA/vault transfers).
+anchor-spl = { version = "1", features = ["token", "associated_token"] }

@@ -26,7 +26,7 @@
       • integration/blockchain.py — Legacy Monad EVM web3.py connector and contract ABIs.
   • Smart Contracts (contracts/)
       • Solana / MagicBlock (contracts/monadsus-solana/programs/monadsus-solana/src/lib.rs): Anchor 1.x + ephemeral-rollups-sdk = "=0.16.2" program
-      (7jhhQhPfuJZVbB7CZmmcRBvXSKXBPf3J9fpnfcJhi2qi in contracts/monadsus-solana/Anchor.toml).
+      (697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB in contracts/monadsus-solana/Anchor.toml).
           • PDAs: AgentStats (["agent", colour]), GameState (["game", game_id]), MarketState (["market", game_id, market_index]), BetRecord (["bet", market_pda,
           bettor]).
           • Lifecycle: register_agent / create_game / create_market on base layer → delegate_game / delegate_market (#[delegate]) → start_game, record_game_tick,

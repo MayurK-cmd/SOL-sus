@@ -4,7 +4,7 @@ import { PublicKey } from "@solana/web3.js";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  BetRecord, LAMPORTS_PER_SOL, MarketState, PROGRAM_ID, accountDisc, betPda, claimIx, decodeBet, decodeMarket, fmtSol, placeBetIx,
+  BetRecord, LAMPORTS_PER_SOL, MarketState, PROGRAM_ID, accountDisc, betPda, claimIx, createMarketIx, decodeBet, decodeMarket, deleteMarketIx, fmtSol, placeBetIx, updateMarketIx,
 } from "~/chain/program";
 import { useWallet } from "~/hooks/useWallet";
 
@@ -15,10 +15,15 @@ type Toast = { id: number; msg: string; type: "info" | "success" | "error" };
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 
 export default function Betting() {
-  const { connection, publicKey, connect, disconnect, sendTx, error } = useWallet();
+  const { connection, publicKey, activeWalletName, connect, disconnect, sendTx, error } = useWallet();
   const [markets, setMarkets] = useState<Market[] | null>(null);
   const [balance, setBalance] = useState<number | null>(null);
-  const [status, setStatus] = useState<{ text: string; color: "" | "green" | "red" | "pulse" }>({ text: "Connect Phantom to load live markets", color: "" });
+  const [status, setStatus] = useState<{ text: string; color: "" | "green" | "red" | "pulse" }>({ text: "Connect a wallet to load live markets", color: "" });
+  const [newQuestion, setNewQuestion] = useState("");
+  const [newGameId, setNewGameId] = useState("");
+  const [newIndex, setNewIndex] = useState("");
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const [editQuestion, setEditQuestion] = useState("");
   const [amounts, setAmounts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -59,7 +64,7 @@ export default function Betting() {
       setStatus(
         live.length
           ? { text: `${live.length} live markets · last updated ${new Date().toLocaleTimeString()}`, color: "green" }
-          : { text: "No markets on-chain yet — start a game (python game/main_autonomous.py)", color: "red" },
+          : { text: "No markets on-chain yet — start a game or create the first market below", color: "red" },
       );
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -81,8 +86,69 @@ export default function Betting() {
 
   const key = (m: Market) => `${m.gameId}-${m.marketIndex}`;
 
+  // Suggested next (gameId, index) from loaded markets: latest game, then
+  // one past its highest market index. Users can override both fields.
+  const suggestedGameId = markets?.length ? markets.reduce((mx, m) => (m.gameId > mx ? m.gameId : mx), 0n) : null;
+  const suggestedIndex = markets?.length && suggestedGameId !== null
+    ? markets.filter((m) => m.gameId === suggestedGameId).reduce((mx, m) => Math.max(mx, m.marketIndex), -1) + 1
+    : 0;
+
+  const createMarket = async () => {
+    if (!publicKey) return toast("Connect a wallet first", "error");
+    const q = newQuestion.trim();
+    if (!q) return toast("Enter a YES/NO question", "error");
+    if ([...q].length > 128) return toast("Question too long (max 128 chars)", "error");
+    const gidRaw = newGameId.trim() ? BigInt(newGameId.trim()) : (suggestedGameId ?? BigInt(Math.floor(Date.now() / 1000)));
+    const idxRaw = newIndex.trim() !== "" ? Number(newIndex.trim()) : suggestedIndex;
+    if (!Number.isInteger(idxRaw) || idxRaw < 0 || idxRaw > 255) return toast("Market index must be 0–255", "error");
+    setBusy("create-market");
+    try {
+      toast("Creating market...");
+      const sig = await sendTx(await createMarketIx(gidRaw, idxRaw, q, publicKey));
+      toast(`Market created: ${sig.slice(0, 16)}...`, "success");
+      setNewQuestion("");
+      setTimeout(fetchMarkets, 2000);
+    } catch (e) {
+      toast("Create failed (index may already exist for this game): " + (e instanceof Error ? e.message : String(e)), "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const saveEdit = async (m: Market) => {
+    if (!publicKey) return toast("Connect a wallet first", "error");
+    const q = editQuestion.trim();
+    if (!q) return toast("Enter a YES/NO question", "error");
+    setBusy(key(m) + ":edit");
+    try {
+      const sig = await sendTx(await updateMarketIx(m.gameId, m.marketIndex, q, publicKey));
+      toast(`Market updated: ${sig.slice(0, 16)}...`, "success");
+      setEditingKey(null);
+      setTimeout(fetchMarkets, 2000);
+    } catch (e) {
+      toast("Update failed: " + (e instanceof Error ? e.message : String(e)), "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const deleteMarket = async (m: Market) => {
+    if (!publicKey) return toast("Connect a wallet first", "error");
+    if (!window.confirm(`Delete market "${m.question}"? This refunds its rent to you and cannot be undone.`)) return;
+    setBusy(key(m) + ":del");
+    try {
+      const sig = await sendTx(await deleteMarketIx(m.gameId, m.marketIndex, publicKey));
+      toast(`Market deleted: ${sig.slice(0, 16)}...`, "success");
+      setTimeout(fetchMarkets, 2000);
+    } catch (e) {
+      toast("Delete failed: " + (e instanceof Error ? e.message : String(e)), "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const placeBet = async (m: Market, yes: boolean) => {
-    if (!publicKey) return toast("Connect Phantom first", "error");
+    if (!publicKey) return toast("Connect a wallet first", "error");
     const sol = parseFloat((amounts[key(m)] ?? "").replace(",", "."));
     if (!sol || sol <= 0) return toast("Enter a valid SOL amount (e.g. 0.1)", "error");
     setBusy(key(m));
@@ -99,7 +165,7 @@ export default function Betting() {
   };
 
   const claim = async (m: Market) => {
-    if (!publicKey) return toast("Connect Phantom first", "error");
+    if (!publicKey) return toast("Connect a wallet first", "error");
     setBusy(key(m));
     try {
       toast("Claiming reward...");
@@ -130,8 +196,8 @@ export default function Betting() {
           <span className="network-badge">Solana · MagicBlock devnet</span>
         </div>
         <div style={{ textAlign: "right" }}>
-          <button className={"btn" + (publicKey ? " connected" : "")} onClick={publicKey ? disconnect : connect}>
-            {publicKey ? "Disconnect" : "Connect Phantom"}
+          <button className={"btn" + (publicKey ? " connected" : "")} onClick={() => (publicKey ? disconnect() : connect())}>
+            {publicKey ? `Disconnect${activeWalletName ? " · " + activeWalletName : ""}` : "Connect Wallet"}
           </button>
           {addr && (
             <div style={{ fontSize: 14, color: "#aaa", marginTop: 5 }}>
@@ -164,11 +230,59 @@ export default function Betting() {
         </button>
       </div>
 
+      <div className="market-card" style={{ marginBottom: 20 }}>
+        <div className="market-header">
+          <span className="market-id">Create a YES/NO market</span>
+          <span className="market-status open">Community</span>
+        </div>
+        <p style={{ fontSize: 13, color: "#aaa", margin: "8px 0" }}>
+          Auto-generated game markets appear below automatically. You can also create your own —
+          game id defaults to the latest game, index to the next free slot. You can edit or delete
+          your market any time before the first bet lands.
+        </p>
+        <input
+          className="bet-input"
+          type="text"
+          maxLength={128}
+          placeholder="Question, e.g. Will Red be the imposter?"
+          value={newQuestion}
+          onChange={(e) => setNewQuestion(e.target.value)}
+          disabled={!publicKey}
+        />
+        <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+          <input
+            className="bet-input"
+            type="number"
+            min="0"
+            placeholder={`Game ID${suggestedGameId !== null ? ` (latest: ${suggestedGameId})` : ""}`}
+            value={newGameId}
+            onChange={(e) => setNewGameId(e.target.value)}
+            disabled={!publicKey}
+            style={{ maxWidth: 220 }}
+          />
+          <input
+            className="bet-input"
+            type="number"
+            min="0"
+            max="255"
+            placeholder={`Index (next free: ${suggestedIndex})`}
+            value={newIndex}
+            onChange={(e) => setNewIndex(e.target.value)}
+            disabled={!publicKey}
+            style={{ maxWidth: 200 }}
+          />
+          <button className="bet-btn yes" disabled={!publicKey || busy === "create-market"} onClick={createMarket}>
+            {busy === "create-market" ? "Creating..." : "Create Market"}
+          </button>
+        </div>
+        {!publicKey && <div style={{ fontSize: 12, color: "#888", marginTop: 6 }}>Connect Backpack, Solflare, Phantom or MetaMask to create a market.</div>}
+      </div>
+
       <div className="markets-grid">
         {!list.length && (
           <div className="empty-state">
-            <h3>{publicKey ? "No live markets found" : "Connect Phantom to begin"}</h3>
-            <p>Live on-chain markets will appear here once a game is running.</p>
+            <h3>{publicKey ? "No live markets found" : "Connect a wallet to begin"}</h3>
+            <p>Live on-chain markets will appear here once a game is running — or create one above.</p>
           </div>
         )}
         {list.map((m) => {
@@ -185,6 +299,34 @@ export default function Betting() {
                 <span className={"market-status " + (m.resolved ? "resolved" : "open")}>{m.resolved ? "Resolved" : "Open"}</span>
               </div>
               <div className="market-question">{m.question}</div>
+              <div style={{ fontSize: 11, color: "#777", marginBottom: 6 }}>
+                by {m.creator.toBase58().slice(0, 6)}…{m.creator.toBase58().slice(-4)}
+                {publicKey && m.creator.equals(publicKey) ? " · yours" : ""}
+              </div>
+              {publicKey && m.creator.equals(publicKey) && !m.resolved && m.yesPool === 0n && m.noPool === 0n && (
+                editingKey === key(m) ? (
+                  <div style={{ marginBottom: 8 }}>
+                    <input
+                      className="bet-input"
+                      type="text"
+                      maxLength={128}
+                      value={editQuestion}
+                      onChange={(e) => setEditQuestion(e.target.value)}
+                    />
+                    <div className="bet-buttons">
+                      <button className="bet-btn yes" disabled={busy === key(m) + ":edit"} onClick={() => saveEdit(m)}>Save</button>
+                      <button className="bet-btn no" onClick={() => setEditingKey(null)}>Cancel</button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="bet-buttons" style={{ marginBottom: 8 }}>
+                    <button className="btn ghost small" onClick={() => { setEditingKey(key(m)); setEditQuestion(m.question); }}>Edit</button>
+                    <button className="btn ghost small" disabled={busy === key(m) + ":del"} onClick={() => deleteMarket(m)}>
+                      {busy === key(m) + ":del" ? "Deleting..." : "Delete"}
+                    </button>
+                  </div>
+                )
+              )}
               <div className="market-pools">
                 <div className="pool yes">
                   <div className="pool-label">YES Pool</div>
