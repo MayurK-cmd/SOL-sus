@@ -1506,15 +1506,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "monadsus-solana"
-version = "0.1.0"
-dependencies = [
- "anchor-lang",
- "anchor-spl",
- "ephemeral-rollups-sdk",
-]
-
-[[package]]
 name = "num-bigint"
 version = "0.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3920,6 +3911,15 @@ dependencies = [
  "thiserror 2.0.21",
  "wasm-bindgen",
  "zeroize",
+]
+
+[[package]]
+name = "solsus-solana"
+version = "0.1.0"
+dependencies = [
+ "anchor-lang",
+ "anchor-spl",
+ "ephemeral-rollups-sdk",
 ]
 
 [[package]]

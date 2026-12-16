@@ -1,12 +1,12 @@
 [package]
-name = "monadsus-solana"
+name = "solsus-solana"
 version = "0.1.0"
-description = "MonadSus on Solana + MagicBlock Ephemeral Rollups"
+description = "SolSus on Solana + MagicBlock Ephemeral Rollups"
 edition = "2021"
 
 [lib]
 crate-type = ["cdylib", "lib"]
-name = "monadsus_solana"
+name = "solsus_solana"
 
 [features]
 idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]

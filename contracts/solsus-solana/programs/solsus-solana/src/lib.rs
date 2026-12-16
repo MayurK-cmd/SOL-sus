@@ -18,7 +18,7 @@ declare_id!("697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB");
 // ─────────────────────────────────────────────────────────────
 #[ephemeral]
 #[program]
-pub mod monadsus_solana {
+pub mod solsus_solana {
     use super::*;
 
     // ── AGENT REGISTRY ────────────────────────────────────────
@@ -86,8 +86,8 @@ pub mod monadsus_solana {
     /// Transition Created → Running.
     pub fn start_game(ctx: Context<UpdateGameState>, _game_id: u64) -> Result<()> {
         let gs = &mut ctx.accounts.game_state;
-        require!(gs.status == GameStatus::Created, MonadSusError::WrongStatus);
-        require!(gs.resolver == ctx.accounts.resolver.key(), MonadSusError::NotResolver);
+        require!(gs.status == GameStatus::Created, SolSusError::WrongStatus);
+        require!(gs.resolver == ctx.accounts.resolver.key(), SolSusError::NotResolver);
         gs.status = GameStatus::Running;
         Ok(())
     }
@@ -102,7 +102,7 @@ pub mod monadsus_solana {
         data_json: String,
     ) -> Result<()> {
         let gs = &mut ctx.accounts.game_state;
-        require!(gs.status == GameStatus::Running, MonadSusError::GameNotRunning);
+        require!(gs.status == GameStatus::Running, SolSusError::GameNotRunning);
         gs.tick_count += 1;
         emit!(GameTickEvent { game_id, tick: gs.tick_count, event_type, agent_colour, data_json });
         Ok(())
@@ -157,8 +157,8 @@ pub mod monadsus_solana {
         yes: bool,
         amount_lamports: u64,
     ) -> Result<()> {
-        require!(!ctx.accounts.market_state.resolved, MonadSusError::MarketAlreadyResolved);
-        require!(amount_lamports > 0, MonadSusError::ZeroAmount);
+        require!(!ctx.accounts.market_state.resolved, SolSusError::MarketAlreadyResolved);
+        require!(amount_lamports > 0, SolSusError::ZeroAmount);
 
         // Custody: move the stake into the market PDA so `claim_reward` payouts are backed
         // by real lamports (previously only the pool counters were updated).
@@ -210,8 +210,8 @@ pub mod monadsus_solana {
         outcomes: Vec<bool>,
     ) -> Result<()> {
         let gs = &mut ctx.accounts.game_state;
-        require!(gs.status == GameStatus::Running, MonadSusError::GameNotRunning);
-        require!(gs.resolver == ctx.accounts.authority.key(), MonadSusError::NotResolver);
+        require!(gs.status == GameStatus::Running, SolSusError::GameNotRunning);
+        require!(gs.resolver == ctx.accounts.authority.key(), SolSusError::NotResolver);
         gs.status = GameStatus::Finished;
         gs.imposter_colour = imposter_colour.clone();
         gs.winner = winner.clone();
@@ -226,11 +226,11 @@ pub mod monadsus_solana {
     ) -> Result<()> {
         require!(
             ctx.accounts.game_state.status == GameStatus::Finished,
-            MonadSusError::WrongStatus
+            SolSusError::WrongStatus
         );
         require!(
             ctx.accounts.game_state.resolver == ctx.accounts.payer.key(),
-            MonadSusError::NotResolver
+            SolSusError::NotResolver
         );
         ctx.accounts.game_state.exit(&crate::ID)?;
         let game_info = ctx.accounts.game_state.to_account_info();
@@ -254,9 +254,9 @@ pub mod monadsus_solana {
         outcome: bool,
     ) -> Result<()> {
         let gs = &ctx.accounts.game_state;
-        require!(gs.status == GameStatus::Finished, MonadSusError::WrongStatus);
+        require!(gs.status == GameStatus::Finished, SolSusError::WrongStatus);
         let m = &mut ctx.accounts.market_state;
-        require!(!m.resolved, MonadSusError::MarketAlreadyResolved);
+        require!(!m.resolved, SolSusError::MarketAlreadyResolved);
         m.resolved = true;
         m.outcome = outcome;
         Ok(())
@@ -270,16 +270,16 @@ pub mod monadsus_solana {
         _market_index: u8,
     ) -> Result<()> {
         let market = &mut ctx.accounts.market_state;
-        require!(market.resolved, MonadSusError::MarketNotResolved);
+        require!(market.resolved, SolSusError::MarketNotResolved);
         let record = &mut ctx.accounts.bet_record;
-        require!(!record.claimed, MonadSusError::AlreadyClaimed);
+        require!(!record.claimed, SolSusError::AlreadyClaimed);
 
         let total_pool = market.yes_pool + market.no_pool;
         let winning_pool = if market.outcome { market.yes_pool } else { market.no_pool };
-        require!(winning_pool > 0, MonadSusError::EmptyPool);
+        require!(winning_pool > 0, SolSusError::EmptyPool);
 
         let user_bet = if market.outcome { record.yes_amount } else { record.no_amount };
-        require!(user_bet > 0, MonadSusError::NoBetOnWinningSide);
+        require!(user_bet > 0, SolSusError::NoBetOnWinningSide);
 
         let payout = (user_bet as u128)
             .checked_mul(total_pool as u128).unwrap()
@@ -314,10 +314,10 @@ pub mod monadsus_solana {
         _market_index: u8,
         question: String,
     ) -> Result<()> {
-        require!(question.len() <= 128, MonadSusError::QuestionTooLong);
+        require!(question.len() <= 128, SolSusError::QuestionTooLong);
         let m = &mut ctx.accounts.market_state;
-        require!(!m.resolved, MonadSusError::MarketAlreadyResolved);
-        require!(m.yes_pool == 0 && m.no_pool == 0, MonadSusError::MarketHasBets);
+        require!(!m.resolved, SolSusError::MarketAlreadyResolved);
+        require!(m.yes_pool == 0 && m.no_pool == 0, SolSusError::MarketHasBets);
         m.question = question.clone();
         emit!(MarketUpdated { game_id: m.game_id, market_index: m.market_index, question });
         Ok(())
@@ -332,8 +332,8 @@ pub mod monadsus_solana {
         _market_index: u8,
     ) -> Result<()> {
         let m = &ctx.accounts.market_state;
-        require!(!m.resolved, MonadSusError::MarketAlreadyResolved);
-        require!(m.yes_pool == 0 && m.no_pool == 0, MonadSusError::MarketHasBets);
+        require!(!m.resolved, SolSusError::MarketAlreadyResolved);
+        require!(m.yes_pool == 0 && m.no_pool == 0, SolSusError::MarketHasBets);
         emit!(MarketDeleted { game_id: m.game_id, market_index: m.market_index });
         Ok(())
     }
@@ -358,9 +358,9 @@ pub mod monadsus_solana {
         personality: String,
         price_lamports_per_token: u64,
     ) -> Result<()> {
-        require!(colour.len() <= 32, MonadSusError::QuestionTooLong);
-        require!(personality.len() <= 32, MonadSusError::QuestionTooLong);
-        require!(price_lamports_per_token > 0, MonadSusError::ZeroAmount);
+        require!(colour.len() <= 32, SolSusError::QuestionTooLong);
+        require!(personality.len() <= 32, SolSusError::QuestionTooLong);
+        require!(price_lamports_per_token > 0, SolSusError::ZeroAmount);
         let state = &mut ctx.accounts.agent_token_state;
         state.colour = colour.clone();
         state.personality = personality;
@@ -401,7 +401,7 @@ pub mod monadsus_solana {
 
     /// Set the fixed buy/sell price (lamports per whole token). Authority only.
     pub fn set_agent_token_price(ctx: Context<SetAgentTokenPrice>, _colour: String, price_lamports_per_token: u64) -> Result<()> {
-        require!(price_lamports_per_token > 0, MonadSusError::ZeroAmount);
+        require!(price_lamports_per_token > 0, SolSusError::ZeroAmount);
         ctx.accounts.agent_token_state.price_lamports_per_token = price_lamports_per_token;
         emit!(AgentTokenPriceUpdated { colour: ctx.accounts.agent_token_state.colour.clone(), price_lamports_per_token });
         Ok(())
@@ -411,9 +411,9 @@ pub mod monadsus_solana {
     /// Replaces: PersistentAgentToken.updateStats
     pub fn update_agent_token_stats(ctx: Context<UpdateAgentTokenStats>, _colour: String, won: bool) -> Result<()> {
         let s = &mut ctx.accounts.agent_token_state;
-        s.games_played = s.games_played.checked_add(1).ok_or(MonadSusError::Overflow)?;
+        s.games_played = s.games_played.checked_add(1).ok_or(SolSusError::Overflow)?;
         if won {
-            s.games_won = s.games_won.checked_add(1).ok_or(MonadSusError::Overflow)?;
+            s.games_won = s.games_won.checked_add(1).ok_or(SolSusError::Overflow)?;
         }
         emit!(AgentTokenStatsUpdated { colour: s.colour.clone(), games_played: s.games_played, games_won: s.games_won, won });
         Ok(())
@@ -423,12 +423,12 @@ pub mod monadsus_solana {
     /// vault ATA -> buyer ATA (created if needed). Requires trading enabled.
     pub fn buy_agent_tokens(ctx: Context<BuyAgentTokens>, colour: String, token_amount: u64) -> Result<()> {
         let state = &ctx.accounts.agent_token_state;
-        require!(state.trading_enabled, MonadSusError::TradingLocked);
-        require!(token_amount > 0, MonadSusError::ZeroAmount);
+        require!(state.trading_enabled, SolSusError::TradingLocked);
+        require!(token_amount > 0, SolSusError::ZeroAmount);
         let cost = state
             .price_lamports_per_token
             .checked_mul(token_amount)
-            .ok_or(MonadSusError::Overflow)?;
+            .ok_or(SolSusError::Overflow)?;
         anchor_lang::system_program::transfer(
             CpiContext::new(
                 ctx.accounts.system_program.key(),
@@ -461,17 +461,17 @@ pub mod monadsus_solana {
     /// SOL in the vault (rent-exempt minimum for the state account is kept).
     pub fn sell_agent_tokens(ctx: Context<SellAgentTokens>, colour: String, token_amount: u64) -> Result<()> {
         let state = &ctx.accounts.agent_token_state;
-        require!(state.trading_enabled, MonadSusError::TradingLocked);
-        require!(token_amount > 0, MonadSusError::ZeroAmount);
+        require!(state.trading_enabled, SolSusError::TradingLocked);
+        require!(token_amount > 0, SolSusError::ZeroAmount);
         let payout = state
             .price_lamports_per_token
             .checked_mul(token_amount)
-            .ok_or(MonadSusError::Overflow)?;
+            .ok_or(SolSusError::Overflow)?;
         let rent_min = Rent::get()?.minimum_balance(AgentTokenState::LEN);
         let vault_balance = state.to_account_info().lamports();
         require!(
-            vault_balance >= payout.checked_add(rent_min).ok_or(MonadSusError::Overflow)?,
-            MonadSusError::InsufficientVaultSol
+            vault_balance >= payout.checked_add(rent_min).ok_or(SolSusError::Overflow)?,
+            SolSusError::InsufficientVaultSol
         );
         token::transfer(
             CpiContext::new(
@@ -490,13 +490,13 @@ pub mod monadsus_solana {
         {
             let info = state.to_account_info();
             let mut l = info.try_borrow_mut_lamports()?;
-            let v = l.checked_sub(payout).ok_or(MonadSusError::Overflow)?;
+            let v = l.checked_sub(payout).ok_or(SolSusError::Overflow)?;
             **l = v;
         }
         {
             let info = ctx.accounts.seller.to_account_info();
             let mut l = info.try_borrow_mut_lamports()?;
-            let v = l.checked_add(payout).ok_or(MonadSusError::Overflow)?;
+            let v = l.checked_add(payout).ok_or(SolSusError::Overflow)?;
             **l = v;
         }
         emit!(AgentTokenSold { colour, seller: ctx.accounts.seller.key(), token_amount, payout_lamports: payout });
@@ -528,9 +528,9 @@ pub mod monadsus_solana {
     /// Deposit SOL into a game's pool (split 90/10). Anyone, before distribution.
     /// Replaces: GamePrizePool.deposit
     pub fn deposit_prize(ctx: Context<DepositPrize>, _game_id: u64, amount_lamports: u64) -> Result<()> {
-        require!(amount_lamports > 0, MonadSusError::ZeroAmount);
+        require!(amount_lamports > 0, SolSusError::ZeroAmount);
         let pool = &mut ctx.accounts.prize_pool;
-        require!(!pool.distributed, MonadSusError::PoolAlreadyDistributed);
+        require!(!pool.distributed, SolSusError::PoolAlreadyDistributed);
         anchor_lang::system_program::transfer(
             CpiContext::new(
                 ctx.accounts.system_program.key(),
@@ -543,14 +543,14 @@ pub mod monadsus_solana {
         )?;
         let to_prize = ((amount_lamports as u128)
             .checked_mul(90)
-            .ok_or(MonadSusError::Overflow)?
+            .ok_or(SolSusError::Overflow)?
             / 100) as u64;
         let to_fee = amount_lamports
             .checked_sub(to_prize)
-            .ok_or(MonadSusError::Overflow)?;
-        pool.total_deposited = pool.total_deposited.checked_add(amount_lamports).ok_or(MonadSusError::Overflow)?;
-        pool.prize_pool = pool.prize_pool.checked_add(to_prize).ok_or(MonadSusError::Overflow)?;
-        pool.platform_fee = pool.platform_fee.checked_add(to_fee).ok_or(MonadSusError::Overflow)?;
+            .ok_or(SolSusError::Overflow)?;
+        pool.total_deposited = pool.total_deposited.checked_add(amount_lamports).ok_or(SolSusError::Overflow)?;
+        pool.prize_pool = pool.prize_pool.checked_add(to_prize).ok_or(SolSusError::Overflow)?;
+        pool.platform_fee = pool.platform_fee.checked_add(to_fee).ok_or(SolSusError::Overflow)?;
         emit!(PrizeDeposited { game_id: pool.game_id, depositor: ctx.accounts.depositor.key(), amount_lamports });
         Ok(())
     }
@@ -561,12 +561,12 @@ pub mod monadsus_solana {
     /// deposits change the prize portion and would make amounts mismatch).
     pub fn create_token_reward(ctx: Context<CreateTokenReward>, _game_id: u64, _colour: String, percentage: u8) -> Result<()> {
         let pool = &ctx.accounts.prize_pool;
-        require!(!pool.distributed, MonadSusError::PoolAlreadyDistributed);
+        require!(!pool.distributed, SolSusError::PoolAlreadyDistributed);
         let amount = (((pool.prize_pool as u128)
             .checked_mul(percentage as u128)
-            .ok_or(MonadSusError::Overflow)?)
+            .ok_or(SolSusError::Overflow)?)
             / 100) as u64;
-        require!(amount > 0, MonadSusError::ZeroAmount);
+        require!(amount > 0, SolSusError::ZeroAmount);
         let reward = &mut ctx.accounts.token_reward;
         reward.prize_pool = pool.key();
         reward.mint = ctx.accounts.agent_token_state.mint;
@@ -586,22 +586,22 @@ pub mod monadsus_solana {
     pub fn distribute_prize_rewards<'info>(ctx: Context<'info, DistributePrizeRewards<'info>>, game_id: u64, percentages: Vec<u8>) -> Result<()> {
         let pool_key = ctx.accounts.prize_pool.key();
         let pool_bump = ctx.accounts.prize_pool.bump;
-        require!(!ctx.accounts.prize_pool.distributed, MonadSusError::PoolAlreadyDistributed);
-        require!(!percentages.is_empty(), MonadSusError::WrongPercentageSum);
+        require!(!ctx.accounts.prize_pool.distributed, SolSusError::PoolAlreadyDistributed);
+        require!(!percentages.is_empty(), SolSusError::WrongPercentageSum);
         // remaining_accounts: first half = AgentTokenState PDAs, second half =
         // their TokenReward PDAs (created + initialised by this instruction).
-        require!(ctx.remaining_accounts.len() == percentages.len() * 2, MonadSusError::WrongPercentageSum);
+        require!(ctx.remaining_accounts.len() == percentages.len() * 2, SolSusError::WrongPercentageSum);
         let n = percentages.len();
         let sum: u32 = percentages.iter().map(|p| *p as u32).sum();
-        require!(sum == 100, MonadSusError::WrongPercentageSum);
+        require!(sum == 100, SolSusError::WrongPercentageSum);
         let prize_total = ctx.accounts.prize_pool.prize_pool;
         let id_bytes = game_id.to_le_bytes();
         let mut distributed_to: Vec<Pubkey> = Vec::new();
 
         for (i, (acc, pct)) in ctx.remaining_accounts[..n].iter().zip(percentages.iter()).enumerate() {
             let reward_acc = &ctx.remaining_accounts[n + i];
-            require!(acc.is_writable, MonadSusError::NotWritableTokenState);
-            require!(acc.owner == &crate::ID, MonadSusError::NotWritableTokenState);
+            require!(acc.is_writable, SolSusError::NotWritableTokenState);
+            require!(acc.owner == &crate::ID, SolSusError::NotWritableTokenState);
             // Scope the immutable borrow so the Ref drops before the later
             // try_borrow_mut_data (a bare `let x = &acc.try_borrow_data()?`
             // would keep the Ref alive until end of this block).
@@ -612,31 +612,31 @@ pub mod monadsus_solana {
             };
             // The remaining account must be exactly this colour's token-state PDA.
             let expected = Pubkey::find_program_address(&[b"agent_token", ts.colour.as_bytes()], &crate::ID).0;
-            require!(expected == acc.key(), MonadSusError::NotWritableTokenState);
+            require!(expected == acc.key(), SolSusError::NotWritableTokenState);
             let amount = (((prize_total as u128)
                 .checked_mul(*pct as u128)
-                .ok_or(MonadSusError::Overflow)?)
+                .ok_or(SolSusError::Overflow)?)
                 / 100) as u64;
             if amount == 0 {
                 continue;
             }
             let reward_seeds: &[&[u8]] = &[b"prize_reward", pool_key.as_ref(), ts.mint.as_ref()];
             let (reward_pda, _) = Pubkey::find_program_address(reward_seeds, &crate::ID);
-            require!(reward_acc.key() == reward_pda, MonadSusError::NotWritableTokenState);
-            require!(reward_pda != acc.key(), MonadSusError::NotWritableTokenState);
+            require!(reward_acc.key() == reward_pda, SolSusError::NotWritableTokenState);
+            require!(reward_pda != acc.key(), SolSusError::NotWritableTokenState);
             // Validate the pre-created TokenReward against the recomputed amount.
-            require!(reward_acc.owner == &crate::ID, MonadSusError::NotWritableTokenState);
+            require!(reward_acc.owner == &crate::ID, SolSusError::NotWritableTokenState);
             {
                 let rdata = reward_acc.try_borrow_data()?;
                 require!(
                     rdata.len() >= TokenReward::LEN && &rdata[..8] == TokenReward::DISCRIMINATOR,
-                    MonadSusError::NotWritableTokenState
+                    SolSusError::NotWritableTokenState
                 );
                 let mut rd: &[u8] = &rdata[..];
                 let reward = TokenReward::try_deserialize(&mut rd)?;
                 require!(
                     reward.prize_pool == pool_key && reward.mint == ts.mint && reward.amount == amount,
-                    MonadSusError::NotWritableTokenState
+                    SolSusError::NotWritableTokenState
                 );
             }
             let mint_key = ts.mint;
@@ -645,7 +645,7 @@ pub mod monadsus_solana {
                 updated.total_rewards_earned = updated
                     .total_rewards_earned
                     .checked_add(amount)
-                    .ok_or(MonadSusError::Overflow)?;
+                    .ok_or(SolSusError::Overflow)?;
                 let mut tdata = acc.try_borrow_mut_data()?;
                 updated.serialize(&mut &mut tdata[8..])?;
             }
@@ -669,21 +669,21 @@ pub mod monadsus_solana {
     /// PrizeClaim PDA init enforces it. Replaces: GamePrizePool.claimReward
     pub fn claim_prize_reward(ctx: Context<ClaimPrizeReward>, game_id: u64) -> Result<()> {
         let pool = &ctx.accounts.prize_pool;
-        require!(pool.distributed, MonadSusError::PoolNotDistributed);
+        require!(pool.distributed, SolSusError::PoolNotDistributed);
         let total_supply = ctx.accounts.mint.supply;
-        require!(total_supply > 0, MonadSusError::NoAgentTokens);
+        require!(total_supply > 0, SolSusError::NoAgentTokens);
         let user_balance = ctx.accounts.user_token_account.amount;
-        require!(user_balance > 0, MonadSusError::NoAgentTokens);
+        require!(user_balance > 0, SolSusError::NoAgentTokens);
         let reward = ((ctx.accounts.token_reward.amount as u128)
             .checked_mul(user_balance as u128)
-            .ok_or(MonadSusError::Overflow)?
+            .ok_or(SolSusError::Overflow)?
             / total_supply as u128) as u64;
-        require!(reward > 0, MonadSusError::ZeroAmount);
+        require!(reward > 0, SolSusError::ZeroAmount);
         let rent_min = Rent::get()?.minimum_balance(PrizePool::LEN);
         let pool_balance = pool.to_account_info().lamports();
         require!(
-            pool_balance >= reward.checked_add(rent_min).ok_or(MonadSusError::Overflow)?,
-            MonadSusError::InsufficientVaultSol
+            pool_balance >= reward.checked_add(rent_min).ok_or(SolSusError::Overflow)?,
+            SolSusError::InsufficientVaultSol
         );
         let claim = &mut ctx.accounts.prize_claim;
         claim.user = ctx.accounts.user.key();
@@ -694,13 +694,13 @@ pub mod monadsus_solana {
         {
             let info = pool.to_account_info();
             let mut l = info.try_borrow_mut_lamports()?;
-            let v = l.checked_sub(reward).ok_or(MonadSusError::Overflow)?;
+            let v = l.checked_sub(reward).ok_or(SolSusError::Overflow)?;
             **l = v;
         }
         {
             let info = ctx.accounts.user.to_account_info();
             let mut l = info.try_borrow_mut_lamports()?;
-            let v = l.checked_add(reward).ok_or(MonadSusError::Overflow)?;
+            let v = l.checked_add(reward).ok_or(SolSusError::Overflow)?;
             **l = v;
         }
         emit!(PrizeRewardClaimed { game_id, user: ctx.accounts.user.key(), mint: ctx.accounts.mint.key(), amount_lamports: reward });
@@ -710,25 +710,25 @@ pub mod monadsus_solana {
     /// Platform wallet claims accumulated 10% fees. Replaces: claimPlatformFee
     pub fn claim_platform_fee(ctx: Context<ClaimPlatformFee>, _game_id: u64) -> Result<()> {
         let pool = &mut ctx.accounts.prize_pool;
-        require!(pool.platform_fee > 0, MonadSusError::ZeroAmount);
+        require!(pool.platform_fee > 0, SolSusError::ZeroAmount);
         let fee = pool.platform_fee;
         let rent_min = Rent::get()?.minimum_balance(PrizePool::LEN);
         require!(
-            pool.to_account_info().lamports() >= fee.checked_add(rent_min).ok_or(MonadSusError::Overflow)?,
-            MonadSusError::InsufficientVaultSol
+            pool.to_account_info().lamports() >= fee.checked_add(rent_min).ok_or(SolSusError::Overflow)?,
+            SolSusError::InsufficientVaultSol
         );
         pool.platform_fee = 0;
         // Direct lamport move (pool carries program data; System CPI rejects it).
         {
             let info = pool.to_account_info();
             let mut l = info.try_borrow_mut_lamports()?;
-            let v = l.checked_sub(fee).ok_or(MonadSusError::Overflow)?;
+            let v = l.checked_sub(fee).ok_or(SolSusError::Overflow)?;
             **l = v;
         }
         {
             let info = ctx.accounts.platform_wallet.to_account_info();
             let mut l = info.try_borrow_mut_lamports()?;
-            let v = l.checked_add(fee).ok_or(MonadSusError::Overflow)?;
+            let v = l.checked_add(fee).ok_or(SolSusError::Overflow)?;
             **l = v;
         }
         emit!(PlatformFeeClaimed { game_id: pool.game_id, amount_lamports: fee });
@@ -1333,7 +1333,7 @@ pub enum GameStatus {
 // ─────────────────────────────────────────────────────────────
 
 #[error_code]
-pub enum MonadSusError {
+pub enum SolSusError {
     #[msg("Game is not Running")]          GameNotRunning,
     #[msg("Wrong game status")]            WrongStatus,
     #[msg("Caller is not the resolver")]   NotResolver,

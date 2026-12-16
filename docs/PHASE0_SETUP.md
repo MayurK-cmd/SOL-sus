@@ -72,8 +72,8 @@ anchor --version    # anchor-cli 0.30.1
 solana config set --url https://rpc.magicblock.app/devnet
 
 # Generate a local keypair (game server authority)
-solana-keygen new --outfile ~/.config/solana/monadsus-devnet.json
-solana config set --keypair ~/.config/solana/monadsus-devnet.json
+solana-keygen new --outfile ~/.config/solana/solsus-devnet.json
+solana config set --keypair ~/.config/solana/solsus-devnet.json
 
 # Airdrop devnet SOL
 solana airdrop 2
@@ -116,13 +116,13 @@ pip install \
 ## Workspace scaffold
 
 ```bash
-# From project root: D:\code\web3\monaddotsus
-anchor init monadsus-solana --no-git
-cd monadsus-solana
+# From project root: D:\code\web3\solsus
+anchor init solsus-solana --no-git
+cd solsus-solana
 
 # The scaffold creates:
-# programs/monadsus-solana/src/lib.rs   <- your program
-# tests/monadsus-solana.ts              <- TypeScript tests
+# programs/solsus-solana/src/lib.rs   <- your program
+# tests/solsus-solana.ts              <- TypeScript tests
 # Anchor.toml                           <- workspace config
 ```
 
@@ -134,20 +134,20 @@ seeds = true
 skip-lint = false
 
 [programs.devnet]
-monadsus_solana = "PLACEHOLDER_PROGRAM_ID"
+solsus_solana = "PLACEHOLDER_PROGRAM_ID"
 
 [registry]
 url = "https://api.apr.dev"
 
 [provider]
 cluster = "https://rpc.magicblock.app/devnet"
-wallet = "~/.config/solana/monadsus-devnet.json"
+wallet = "~/.config/solana/solsus-devnet.json"
 
 [scripts]
 test = "yarn run ts-mocha -p ./tsconfig.json -t 1000000 tests/**/*.ts"
 ```
 
-Add `ephemeral-rollups-sdk` to `programs/monadsus-solana/Cargo.toml`:
+Add `ephemeral-rollups-sdk` to `programs/solsus-solana/Cargo.toml`:
 
 ```toml
 [dependencies]
@@ -161,8 +161,8 @@ ephemeral-rollups-sdk = { version = "0.18", features = ["anchor"] }
 ## Verify setup
 
 ```bash
-cd monadsus-solana
-anchor build          # should produce target/idl/monadsus_solana.json
+cd solsus-solana
+anchor build          # should produce target/idl/solsus_solana.json
 anchor deploy         # deploys to MagicBlock devnet
 solana program show <PROGRAM_ID>
 ```
@@ -177,7 +177,7 @@ Write the program ID into `Anchor.toml` and `declare_id!("...")` in `lib.rs`.
 # Solana / MagicBlock
 SOLANA_RPC_URL=https://rpc.magicblock.app/devnet
 MAGICBLOCK_ROUTER_URL=https://devnet-router.magicblock.app/
-SOLANA_KEYPAIR_PATH=~/.config/solana/monadsus-devnet.json
-MONADSUS_PROGRAM_ID=<from anchor deploy>
+SOLANA_KEYPAIR_PATH=~/.config/solana/solsus-devnet.json
+NEXT_PUBLIC_SOLSUS_PROGRAM_ID=<from anchor deploy>
 SOLANA_LIVE_MODE=0
 ```

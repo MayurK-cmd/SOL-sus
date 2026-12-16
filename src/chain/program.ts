@@ -1,10 +1,10 @@
 // Port of the on-chain helpers in the original Solana betting UI. Seeds mirror
-// contracts/monadsus-solana/programs/monadsus-solana/src/lib.rs exactly.
+// contracts/solsus-solana/programs/solsus-solana/src/lib.rs exactly.
 import { PublicKey, SystemProgram, TransactionInstruction } from "@solana/web3.js";
 import { Buffer } from "buffer";
 
 export const PROGRAM_ID = new PublicKey(
-  process.env.NEXT_PUBLIC_MONADSUS_PROGRAM_ID ?? "697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB",
+  process.env.NEXT_PUBLIC_SOLSUS_PROGRAM_ID ?? "697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB",
 );
 export const RPC_URL = process.env.NEXT_PUBLIC_SOLANA_RPC_URL ?? "https://rpc.magicblock.app/devnet";
 export const LAMPORTS_PER_SOL = 1_000_000_000;
@@ -133,7 +133,7 @@ export async function claimIx(gameId: bigint, marketIndex: number, bettor: Publi
 }
 
 // ---- Market CRUD / agent tokens / prize pool --------------------------------
-// Instruction/account layouts mirror contracts/monadsus-solana/.../lib.rs.
+// Instruction/account layouts mirror contracts/solsus-solana/.../lib.rs.
 // Discriminators are sha256("global:<ix>") / sha256("account:<Type>")[:8].
 
 export const TOKEN_PROGRAM_ID = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
