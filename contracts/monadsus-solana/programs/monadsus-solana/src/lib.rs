@@ -1,10 +1,15 @@
+#![allow(warnings)]
+
 use anchor_lang::prelude::*;
+use anchor_lang::AccountDeserialize;
+use anchor_spl::associated_token::AssociatedToken;
+use anchor_spl::token::{self, Mint, Token, TokenAccount};
 use ephemeral_rollups_sdk::anchor::{commit, delegate, ephemeral};
 use ephemeral_rollups_sdk::ephem::commit_and_undelegate_accounts;
 use ephemeral_rollups_sdk::cpi::{DelegateConfig, delegate_account, DelegateAccounts};
 
 // Valid placeholder — replace with the real ID after `anchor deploy` prints it.
-declare_id!("7jhhQhPfuJZVbB7CZmmcRBvXSKXBPf3J9fpnfcJhi2qi");
+declare_id!("697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB");
 
 // ─────────────────────────────────────────────────────────────
 //  #[ephemeral] MUST precede #[program].
@@ -121,6 +126,7 @@ pub mod monadsus_solana {
         m.no_pool = 0;
         m.resolved = false;
         m.outcome = false;
+        m.creator = ctx.accounts.authority.key();
         m.bump = ctx.bumps.market_state;
         emit!(MarketCreated { game_id, market_index, question });
         Ok(())
@@ -291,6 +297,443 @@ pub mod monadsus_solana {
         });
         Ok(())
     }
+
+    // ── MARKET CRUD (user-created YES/NO questions) ─────────────
+    // Auto-generated markets are created by the server writer (create_market);
+    // any wallet may also create its own market. Only the creator may update
+    // (question) or delete a market, and only while it is unresolved with no
+    // bets placed — afterwards it must be resolved/claimed as usual.
+    // Note: update/delete run on the base layer; a market delegated to the ER
+    // is owned by the Delegation Program until commit-and-undelegate, so CRUD
+    // on it only succeeds before delegation / after undelegation.
+
+    /// Update a market's question. Creator only, no bets yet, not resolved.
+    pub fn update_market(
+        ctx: Context<UpdateMarket>,
+        _game_id: u64,
+        _market_index: u8,
+        question: String,
+    ) -> Result<()> {
+        require!(question.len() <= 128, MonadSusError::QuestionTooLong);
+        let m = &mut ctx.accounts.market_state;
+        require!(!m.resolved, MonadSusError::MarketAlreadyResolved);
+        require!(m.yes_pool == 0 && m.no_pool == 0, MonadSusError::MarketHasBets);
+        m.question = question.clone();
+        emit!(MarketUpdated { game_id: m.game_id, market_index: m.market_index, question });
+        Ok(())
+    }
+
+    /// Delete an empty market, refunding its rent to the creator.
+    /// Creator only, no bets yet, not resolved. (Close sends all lamports,
+    /// including rent, to `creator`.)
+    pub fn delete_market(
+        ctx: Context<DeleteMarket>,
+        _game_id: u64,
+        _market_index: u8,
+    ) -> Result<()> {
+        let m = &ctx.accounts.market_state;
+        require!(!m.resolved, MonadSusError::MarketAlreadyResolved);
+        require!(m.yes_pool == 0 && m.no_pool == 0, MonadSusError::MarketHasBets);
+        emit!(MarketDeleted { game_id: m.game_id, market_index: m.market_index });
+        Ok(())
+    }
+
+    // ── AGENT TOKENS (port of PersistentAgentToken + AgentTokenRegistry) ──
+    // One SPL mint per agent colour, 1_000_000 whole tokens (0 decimals)
+    // minted to a vault ATA owned by the AgentTokenState PDA. The legacy
+    // EVM "buy" only deposited into the prize pool and never transferred
+    // tokens; here buy/sell actually move tokens against the vault at the
+    // authority-set fixed price (lamports per token), so prize claims have
+    // real balances to be pro-rata against. Base layer only, deliberately:
+    // durable ownership/balances must never live solely on an ER.
+    // Caveat vs ERC20: SPL P2P transfers cannot be blocked by this program,
+    // so `trading_enabled=false` locks program-mediated buy/sell only.
+
+    /// Create the SPL mint + AgentTokenState for a colour and fund the vault
+    /// with the initial supply. Mirrors AgentTokenRegistry.createAgentToken
+    /// (one token per agent name; creator becomes the admin/authority).
+    pub fn create_agent_token(
+        ctx: Context<CreateAgentToken>,
+        colour: String,
+        personality: String,
+        price_lamports_per_token: u64,
+    ) -> Result<()> {
+        require!(colour.len() <= 32, MonadSusError::QuestionTooLong);
+        require!(personality.len() <= 32, MonadSusError::QuestionTooLong);
+        require!(price_lamports_per_token > 0, MonadSusError::ZeroAmount);
+        let state = &mut ctx.accounts.agent_token_state;
+        state.colour = colour.clone();
+        state.personality = personality;
+        state.mint = ctx.accounts.mint.key();
+        state.authority = ctx.accounts.authority.key();
+        state.price_lamports_per_token = price_lamports_per_token;
+        state.trading_enabled = true;
+        state.games_played = 0;
+        state.games_won = 0;
+        state.total_rewards_earned = 0;
+        state.bump = ctx.bumps.agent_token_state;
+        state.mint_bump = ctx.bumps.mint;
+
+        let seeds: &[&[u8]] = &[b"agent_token", colour.as_bytes(), &[state.bump]];
+        token::mint_to(
+            CpiContext::new_with_signer(
+                ctx.accounts.token_program.key(),
+                token::MintTo {
+                    mint: ctx.accounts.mint.to_account_info(),
+                    to: ctx.accounts.vault_token_account.to_account_info(),
+                    authority: state.to_account_info(),
+                },
+                &[seeds],
+            ),
+            1_000_000,
+        )?;
+        emit!(AgentTokenCreated { colour, mint: state.mint, authority: state.authority });
+        Ok(())
+    }
+
+    /// Enable/disable trading for this token. Authority only.
+    /// Replaces: PersistentAgentToken.setTradingEnabled
+    pub fn set_agent_trading(ctx: Context<SetAgentTrading>, colour: String, enabled: bool) -> Result<()> {
+        ctx.accounts.agent_token_state.trading_enabled = enabled;
+        emit!(AgentTradingStatusChanged { colour, enabled });
+        Ok(())
+    }
+
+    /// Set the fixed buy/sell price (lamports per whole token). Authority only.
+    pub fn set_agent_token_price(ctx: Context<SetAgentTokenPrice>, _colour: String, price_lamports_per_token: u64) -> Result<()> {
+        require!(price_lamports_per_token > 0, MonadSusError::ZeroAmount);
+        ctx.accounts.agent_token_state.price_lamports_per_token = price_lamports_per_token;
+        emit!(AgentTokenPriceUpdated { colour: ctx.accounts.agent_token_state.colour.clone(), price_lamports_per_token });
+        Ok(())
+    }
+
+    /// Increment career stats on the token. Authority only.
+    /// Replaces: PersistentAgentToken.updateStats
+    pub fn update_agent_token_stats(ctx: Context<UpdateAgentTokenStats>, _colour: String, won: bool) -> Result<()> {
+        let s = &mut ctx.accounts.agent_token_state;
+        s.games_played = s.games_played.checked_add(1).ok_or(MonadSusError::Overflow)?;
+        if won {
+            s.games_won = s.games_won.checked_add(1).ok_or(MonadSusError::Overflow)?;
+        }
+        emit!(AgentTokenStatsUpdated { colour: s.colour.clone(), games_played: s.games_played, games_won: s.games_won, won });
+        Ok(())
+    }
+
+    /// Buy whole tokens: SOL (cost) buyer -> token-state vault PDA, tokens
+    /// vault ATA -> buyer ATA (created if needed). Requires trading enabled.
+    pub fn buy_agent_tokens(ctx: Context<BuyAgentTokens>, colour: String, token_amount: u64) -> Result<()> {
+        let state = &ctx.accounts.agent_token_state;
+        require!(state.trading_enabled, MonadSusError::TradingLocked);
+        require!(token_amount > 0, MonadSusError::ZeroAmount);
+        let cost = state
+            .price_lamports_per_token
+            .checked_mul(token_amount)
+            .ok_or(MonadSusError::Overflow)?;
+        anchor_lang::system_program::transfer(
+            CpiContext::new(
+                ctx.accounts.system_program.key(),
+                anchor_lang::system_program::Transfer {
+                    from: ctx.accounts.buyer.to_account_info(),
+                    to: state.to_account_info(),
+                },
+            ),
+            cost,
+        )?;
+        let seeds: &[&[u8]] = &[b"agent_token", colour.as_bytes(), &[state.bump]];
+        token::transfer(
+            CpiContext::new_with_signer(
+                ctx.accounts.token_program.key(),
+                token::Transfer {
+                    from: ctx.accounts.vault_token_account.to_account_info(),
+                    to: ctx.accounts.buyer_token_account.to_account_info(),
+                    authority: state.to_account_info(),
+                },
+                &[seeds],
+            ),
+            token_amount,
+        )?;
+        emit!(AgentTokenBought { colour, buyer: ctx.accounts.buyer.key(), token_amount, cost_lamports: cost });
+        Ok(())
+    }
+
+    /// Sell whole tokens: tokens seller ATA -> vault ATA, SOL payout
+    /// token-state vault PDA -> seller. Requires trading enabled and enough
+    /// SOL in the vault (rent-exempt minimum for the state account is kept).
+    pub fn sell_agent_tokens(ctx: Context<SellAgentTokens>, colour: String, token_amount: u64) -> Result<()> {
+        let state = &ctx.accounts.agent_token_state;
+        require!(state.trading_enabled, MonadSusError::TradingLocked);
+        require!(token_amount > 0, MonadSusError::ZeroAmount);
+        let payout = state
+            .price_lamports_per_token
+            .checked_mul(token_amount)
+            .ok_or(MonadSusError::Overflow)?;
+        let rent_min = Rent::get()?.minimum_balance(AgentTokenState::LEN);
+        let vault_balance = state.to_account_info().lamports();
+        require!(
+            vault_balance >= payout.checked_add(rent_min).ok_or(MonadSusError::Overflow)?,
+            MonadSusError::InsufficientVaultSol
+        );
+        token::transfer(
+            CpiContext::new(
+                ctx.accounts.token_program.key(),
+                token::Transfer {
+                    from: ctx.accounts.seller_token_account.to_account_info(),
+                    to: ctx.accounts.vault_token_account.to_account_info(),
+                    authority: ctx.accounts.seller.to_account_info(),
+                },
+            ),
+            token_amount,
+        )?;
+        // Direct lamport move (not a System CPI): the token-state PDA carries
+        // program data, and the System Program rejects `transfer` from such
+        // accounts ("`from` must not carry data").
+        {
+            let info = state.to_account_info();
+            let mut l = info.try_borrow_mut_lamports()?;
+            let v = l.checked_sub(payout).ok_or(MonadSusError::Overflow)?;
+            **l = v;
+        }
+        {
+            let info = ctx.accounts.seller.to_account_info();
+            let mut l = info.try_borrow_mut_lamports()?;
+            let v = l.checked_add(payout).ok_or(MonadSusError::Overflow)?;
+            **l = v;
+        }
+        emit!(AgentTokenSold { colour, seller: ctx.accounts.seller.key(), token_amount, payout_lamports: payout });
+        Ok(())
+    }
+
+    // ── PRIZE POOL (port of GamePrizePool) ────────────────────────
+    // Deposits split 90% prize / 10% platform fee (tracked fields; lamports
+    // held by the pool PDA). The authority distributes the prize portion to
+    // winning agent tokens by percentage (sum = 100), crediting each token
+    // state's lamports + total_rewards_earned (legacy receiveRewards).
+    // Holders then claim pro-rata by SPL balance / mint supply.
+
+    /// Create a prize pool for a game. Creator = authority (game manager).
+    pub fn create_prize_pool(ctx: Context<CreatePrizePool>, game_id: u64, platform_wallet: Pubkey) -> Result<()> {
+        let pool = &mut ctx.accounts.prize_pool;
+        pool.game_id = game_id;
+        pool.authority = ctx.accounts.authority.key();
+        pool.platform_wallet = platform_wallet;
+        pool.total_deposited = 0;
+        pool.prize_pool = 0;
+        pool.platform_fee = 0;
+        pool.distributed = false;
+        pool.bump = ctx.bumps.prize_pool;
+        emit!(PrizePoolCreated { game_id, authority: pool.authority, platform_wallet });
+        Ok(())
+    }
+
+    /// Deposit SOL into a game's pool (split 90/10). Anyone, before distribution.
+    /// Replaces: GamePrizePool.deposit
+    pub fn deposit_prize(ctx: Context<DepositPrize>, _game_id: u64, amount_lamports: u64) -> Result<()> {
+        require!(amount_lamports > 0, MonadSusError::ZeroAmount);
+        let pool = &mut ctx.accounts.prize_pool;
+        require!(!pool.distributed, MonadSusError::PoolAlreadyDistributed);
+        anchor_lang::system_program::transfer(
+            CpiContext::new(
+                ctx.accounts.system_program.key(),
+                anchor_lang::system_program::Transfer {
+                    from: ctx.accounts.depositor.to_account_info(),
+                    to: pool.to_account_info(),
+                },
+            ),
+            amount_lamports,
+        )?;
+        let to_prize = ((amount_lamports as u128)
+            .checked_mul(90)
+            .ok_or(MonadSusError::Overflow)?
+            / 100) as u64;
+        let to_fee = amount_lamports
+            .checked_sub(to_prize)
+            .ok_or(MonadSusError::Overflow)?;
+        pool.total_deposited = pool.total_deposited.checked_add(amount_lamports).ok_or(MonadSusError::Overflow)?;
+        pool.prize_pool = pool.prize_pool.checked_add(to_prize).ok_or(MonadSusError::Overflow)?;
+        pool.platform_fee = pool.platform_fee.checked_add(to_fee).ok_or(MonadSusError::Overflow)?;
+        emit!(PrizeDeposited { game_id: pool.game_id, depositor: ctx.accounts.depositor.key(), amount_lamports });
+        Ok(())
+    }
+
+    /// Create the TokenReward pot for one winning token. Authority only.
+    /// Amount is derived on-chain from the pool's current prize portion, so it
+    /// cannot be forged; call this immediately before distributing (further
+    /// deposits change the prize portion and would make amounts mismatch).
+    pub fn create_token_reward(ctx: Context<CreateTokenReward>, _game_id: u64, _colour: String, percentage: u8) -> Result<()> {
+        let pool = &ctx.accounts.prize_pool;
+        require!(!pool.distributed, MonadSusError::PoolAlreadyDistributed);
+        let amount = (((pool.prize_pool as u128)
+            .checked_mul(percentage as u128)
+            .ok_or(MonadSusError::Overflow)?)
+            / 100) as u64;
+        require!(amount > 0, MonadSusError::ZeroAmount);
+        let reward = &mut ctx.accounts.token_reward;
+        reward.prize_pool = pool.key();
+        reward.mint = ctx.accounts.agent_token_state.mint;
+        reward.amount = amount;
+        reward.bump = ctx.bumps.token_reward;
+        emit!(TokenRewardCreated { game_id: pool.game_id, mint: reward.mint, amount, percentage });
+        Ok(())
+    }
+
+    /// Distribute the prize portion to winning agent tokens by percentage.
+    /// Authority only; percentages must sum to 100. Remaining accounts are the
+    /// AgentTokenState PDAs first, then their pre-created TokenReward PDAs
+    /// (create_token_reward), in the same order; each reward's amount is
+    /// re-validated against the current prize portion. Credits each token
+    /// state's lamports + total_rewards_earned by direct lamport moves.
+    /// Replaces: GamePrizePool.distributeRewards (+ PersistentAgentToken.receiveRewards)
+    pub fn distribute_prize_rewards<'info>(ctx: Context<'info, DistributePrizeRewards<'info>>, game_id: u64, percentages: Vec<u8>) -> Result<()> {
+        let pool_key = ctx.accounts.prize_pool.key();
+        let pool_bump = ctx.accounts.prize_pool.bump;
+        require!(!ctx.accounts.prize_pool.distributed, MonadSusError::PoolAlreadyDistributed);
+        require!(!percentages.is_empty(), MonadSusError::WrongPercentageSum);
+        // remaining_accounts: first half = AgentTokenState PDAs, second half =
+        // their TokenReward PDAs (created + initialised by this instruction).
+        require!(ctx.remaining_accounts.len() == percentages.len() * 2, MonadSusError::WrongPercentageSum);
+        let n = percentages.len();
+        let sum: u32 = percentages.iter().map(|p| *p as u32).sum();
+        require!(sum == 100, MonadSusError::WrongPercentageSum);
+        let prize_total = ctx.accounts.prize_pool.prize_pool;
+        let id_bytes = game_id.to_le_bytes();
+        let mut distributed_to: Vec<Pubkey> = Vec::new();
+
+        for (i, (acc, pct)) in ctx.remaining_accounts[..n].iter().zip(percentages.iter()).enumerate() {
+            let reward_acc = &ctx.remaining_accounts[n + i];
+            require!(acc.is_writable, MonadSusError::NotWritableTokenState);
+            require!(acc.owner == &crate::ID, MonadSusError::NotWritableTokenState);
+            // Scope the immutable borrow so the Ref drops before the later
+            // try_borrow_mut_data (a bare `let x = &acc.try_borrow_data()?`
+            // would keep the Ref alive until end of this block).
+            let ts = {
+                let data = acc.try_borrow_data()?;
+                let mut slice: &[u8] = &data;
+                AgentTokenState::try_deserialize(&mut slice)?
+            };
+            // The remaining account must be exactly this colour's token-state PDA.
+            let expected = Pubkey::find_program_address(&[b"agent_token", ts.colour.as_bytes()], &crate::ID).0;
+            require!(expected == acc.key(), MonadSusError::NotWritableTokenState);
+            let amount = (((prize_total as u128)
+                .checked_mul(*pct as u128)
+                .ok_or(MonadSusError::Overflow)?)
+                / 100) as u64;
+            if amount == 0 {
+                continue;
+            }
+            let reward_seeds: &[&[u8]] = &[b"prize_reward", pool_key.as_ref(), ts.mint.as_ref()];
+            let (reward_pda, _) = Pubkey::find_program_address(reward_seeds, &crate::ID);
+            require!(reward_acc.key() == reward_pda, MonadSusError::NotWritableTokenState);
+            require!(reward_pda != acc.key(), MonadSusError::NotWritableTokenState);
+            // Validate the pre-created TokenReward against the recomputed amount.
+            require!(reward_acc.owner == &crate::ID, MonadSusError::NotWritableTokenState);
+            {
+                let rdata = reward_acc.try_borrow_data()?;
+                require!(
+                    rdata.len() >= TokenReward::LEN && &rdata[..8] == TokenReward::DISCRIMINATOR,
+                    MonadSusError::NotWritableTokenState
+                );
+                let mut rd: &[u8] = &rdata[..];
+                let reward = TokenReward::try_deserialize(&mut rd)?;
+                require!(
+                    reward.prize_pool == pool_key && reward.mint == ts.mint && reward.amount == amount,
+                    MonadSusError::NotWritableTokenState
+                );
+            }
+            let mint_key = ts.mint;
+            {
+                let mut updated = ts;
+                updated.total_rewards_earned = updated
+                    .total_rewards_earned
+                    .checked_add(amount)
+                    .ok_or(MonadSusError::Overflow)?;
+                let mut tdata = acc.try_borrow_mut_data()?;
+                updated.serialize(&mut &mut tdata[8..])?;
+            }
+            // NOTE: no lamport move here. The prize lamports stay in the pool
+            // PDA backing claim_prize_reward payouts (and the platform fee);
+            // the token state only records total_rewards_earned accounting.
+            // (Moving them to the token state as well would double-spend the
+            // same pot: once as token-state balance, once as pool claims.)
+            distributed_to.push(mint_key);
+        }
+
+        let pool = &mut ctx.accounts.prize_pool;
+        pool.prize_pool = 0;
+        pool.distributed = true;
+        emit!(PrizeRewardsDistributed { game_id, tokens: distributed_to });
+        Ok(())
+    }
+
+    /// Claim pro-rata prize share for one agent token: reward_token_amount *
+    /// user SPL balance / mint supply. Once per (user, token, game) — the
+    /// PrizeClaim PDA init enforces it. Replaces: GamePrizePool.claimReward
+    pub fn claim_prize_reward(ctx: Context<ClaimPrizeReward>, game_id: u64) -> Result<()> {
+        let pool = &ctx.accounts.prize_pool;
+        require!(pool.distributed, MonadSusError::PoolNotDistributed);
+        let total_supply = ctx.accounts.mint.supply;
+        require!(total_supply > 0, MonadSusError::NoAgentTokens);
+        let user_balance = ctx.accounts.user_token_account.amount;
+        require!(user_balance > 0, MonadSusError::NoAgentTokens);
+        let reward = ((ctx.accounts.token_reward.amount as u128)
+            .checked_mul(user_balance as u128)
+            .ok_or(MonadSusError::Overflow)?
+            / total_supply as u128) as u64;
+        require!(reward > 0, MonadSusError::ZeroAmount);
+        let rent_min = Rent::get()?.minimum_balance(PrizePool::LEN);
+        let pool_balance = pool.to_account_info().lamports();
+        require!(
+            pool_balance >= reward.checked_add(rent_min).ok_or(MonadSusError::Overflow)?,
+            MonadSusError::InsufficientVaultSol
+        );
+        let claim = &mut ctx.accounts.prize_claim;
+        claim.user = ctx.accounts.user.key();
+        claim.token_reward = ctx.accounts.token_reward.key();
+        claim.amount = reward;
+        claim.bump = ctx.bumps.prize_claim;
+        // Direct lamport move (pool carries program data; System CPI rejects it).
+        {
+            let info = pool.to_account_info();
+            let mut l = info.try_borrow_mut_lamports()?;
+            let v = l.checked_sub(reward).ok_or(MonadSusError::Overflow)?;
+            **l = v;
+        }
+        {
+            let info = ctx.accounts.user.to_account_info();
+            let mut l = info.try_borrow_mut_lamports()?;
+            let v = l.checked_add(reward).ok_or(MonadSusError::Overflow)?;
+            **l = v;
+        }
+        emit!(PrizeRewardClaimed { game_id, user: ctx.accounts.user.key(), mint: ctx.accounts.mint.key(), amount_lamports: reward });
+        Ok(())
+    }
+
+    /// Platform wallet claims accumulated 10% fees. Replaces: claimPlatformFee
+    pub fn claim_platform_fee(ctx: Context<ClaimPlatformFee>, _game_id: u64) -> Result<()> {
+        let pool = &mut ctx.accounts.prize_pool;
+        require!(pool.platform_fee > 0, MonadSusError::ZeroAmount);
+        let fee = pool.platform_fee;
+        let rent_min = Rent::get()?.minimum_balance(PrizePool::LEN);
+        require!(
+            pool.to_account_info().lamports() >= fee.checked_add(rent_min).ok_or(MonadSusError::Overflow)?,
+            MonadSusError::InsufficientVaultSol
+        );
+        pool.platform_fee = 0;
+        // Direct lamport move (pool carries program data; System CPI rejects it).
+        {
+            let info = pool.to_account_info();
+            let mut l = info.try_borrow_mut_lamports()?;
+            let v = l.checked_sub(fee).ok_or(MonadSusError::Overflow)?;
+            **l = v;
+        }
+        {
+            let info = ctx.accounts.platform_wallet.to_account_info();
+            let mut l = info.try_borrow_mut_lamports()?;
+            let v = l.checked_add(fee).ok_or(MonadSusError::Overflow)?;
+            **l = v;
+        }
+        emit!(PlatformFeeClaimed { game_id: pool.game_id, amount_lamports: fee });
+        Ok(())
+    }
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -336,9 +779,10 @@ pub struct MarketState {
     pub no_pool: u64,
     pub resolved: bool,
     pub outcome: bool,
+    pub creator: Pubkey,
     pub bump: u8,
 }
-impl MarketState { pub const LEN: usize = 8 + 8 + 1 + (4 + 128) + 8 + 8 + 1 + 1 + 1; }
+impl MarketState { pub const LEN: usize = 8 + 8 + 1 + (4 + 128) + 8 + 8 + 1 + 1 + 32 + 1; }
 
 #[account]
 #[derive(Default)]
@@ -350,6 +794,64 @@ pub struct BetRecord {
     pub bump: u8,
 }
 impl BetRecord { pub const LEN: usize = 8 + 32 + 8 + 8 + 1 + 1; }
+
+// AgentTokenState: port of PersistentAgentToken metadata+stats. The SPL mint
+// (seeds ["agent_mint", colour]) has mint/freeze authority = this PDA; the
+// vault ATA (owned by this PDA) holds the 1M initial supply for buy/sell.
+#[account]
+pub struct AgentTokenState {
+    pub colour: String,
+    pub personality: String,
+    pub mint: Pubkey,
+    pub authority: Pubkey,
+    pub price_lamports_per_token: u64,
+    pub trading_enabled: bool,
+    pub games_played: u64,
+    pub games_won: u64,
+    pub total_rewards_earned: u64,
+    pub bump: u8,
+    pub mint_bump: u8,
+}
+impl AgentTokenState {
+    // 8 disc + colour(4+32) + personality(4+32) + mint(32) + authority(32)
+    // + price(8) + trading(1) + played(8) + won(8) + rewards(8) + bumps(1+1)
+    pub const LEN: usize = 8 + (4 + 32) + (4 + 32) + 32 + 32 + 8 + 1 + 8 + 8 + 8 + 1 + 1;
+}
+
+#[account]
+pub struct PrizePool {
+    pub game_id: u64,
+    pub authority: Pubkey,
+    pub platform_wallet: Pubkey,
+    pub total_deposited: u64,
+    pub prize_pool: u64,
+    pub platform_fee: u64,
+    pub distributed: bool,
+    pub bump: u8,
+}
+impl PrizePool {
+    pub const LEN: usize = 8 + 8 + 32 + 32 + 8 + 8 + 8 + 1 + 1;
+}
+
+// Per-(pool, mint) reward pot created at distribution time.
+#[account]
+pub struct TokenReward {
+    pub prize_pool: Pubkey,
+    pub mint: Pubkey,
+    pub amount: u64,
+    pub bump: u8,
+}
+impl TokenReward { pub const LEN: usize = 8 + 32 + 32 + 8 + 1; }
+
+// One per (token_reward, user): existence == already claimed.
+#[account]
+pub struct PrizeClaim {
+    pub user: Pubkey,
+    pub token_reward: Pubkey,
+    pub amount: u64,
+    pub bump: u8,
+}
+impl PrizeClaim { pub const LEN: usize = 8 + 32 + 32 + 8 + 1; }
 
 // ─────────────────────────────────────────────────────────────
 //  INSTRUCTION CONTEXTS
@@ -517,6 +1019,265 @@ pub struct ClaimReward<'info> {
     pub bettor: Signer<'info>,
 }
 
+#[derive(Accounts)]
+#[instruction(game_id: u64, market_index: u8, question: String)]
+pub struct UpdateMarket<'info> {
+    #[account(
+        mut,
+        seeds = [b"market", game_id.to_le_bytes().as_ref(), &[market_index]],
+        bump = market_state.bump,
+        has_one = creator
+    )]
+    pub market_state: Account<'info, MarketState>,
+    pub creator: Signer<'info>,
+}
+
+#[derive(Accounts)]
+#[instruction(game_id: u64, market_index: u8)]
+pub struct DeleteMarket<'info> {
+    #[account(
+        mut,
+        seeds = [b"market", game_id.to_le_bytes().as_ref(), &[market_index]],
+        bump = market_state.bump,
+        has_one = creator,
+        close = creator
+    )]
+    pub market_state: Account<'info, MarketState>,
+    #[account(mut)]
+    pub creator: Signer<'info>,
+}
+
+#[derive(Accounts)]
+#[instruction(colour: String, personality: String, price_lamports_per_token: u64)]
+pub struct CreateAgentToken<'info> {
+    #[account(
+        init, payer = authority, space = AgentTokenState::LEN,
+        seeds = [b"agent_token", colour.as_bytes()], bump
+    )]
+    pub agent_token_state: Account<'info, AgentTokenState>,
+    #[account(
+        init, payer = authority,
+        seeds = [b"agent_mint", colour.as_bytes()], bump,
+        mint::decimals = 0,
+        mint::authority = agent_token_state,
+        mint::freeze_authority = agent_token_state
+    )]
+    pub mint: Account<'info, Mint>,
+    #[account(
+        init_if_needed, payer = authority,
+        associated_token::mint = mint,
+        associated_token::authority = agent_token_state
+    )]
+    pub vault_token_account: Account<'info, TokenAccount>,
+    #[account(mut)]
+    pub authority: Signer<'info>,
+    pub token_program: Program<'info, Token>,
+    pub associated_token_program: Program<'info, AssociatedToken>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+#[instruction(colour: String, enabled: bool)]
+pub struct SetAgentTrading<'info> {
+    #[account(
+        mut,
+        seeds = [b"agent_token", colour.as_bytes()], bump = agent_token_state.bump,
+        has_one = authority
+    )]
+    pub agent_token_state: Account<'info, AgentTokenState>,
+    pub authority: Signer<'info>,
+}
+
+#[derive(Accounts)]
+#[instruction(colour: String, price_lamports_per_token: u64)]
+pub struct SetAgentTokenPrice<'info> {
+    #[account(
+        mut,
+        seeds = [b"agent_token", colour.as_bytes()], bump = agent_token_state.bump,
+        has_one = authority
+    )]
+    pub agent_token_state: Account<'info, AgentTokenState>,
+    pub authority: Signer<'info>,
+}
+
+#[derive(Accounts)]
+#[instruction(colour: String, won: bool)]
+pub struct UpdateAgentTokenStats<'info> {
+    #[account(
+        mut,
+        seeds = [b"agent_token", colour.as_bytes()], bump = agent_token_state.bump,
+        has_one = authority
+    )]
+    pub agent_token_state: Account<'info, AgentTokenState>,
+    pub authority: Signer<'info>,
+}
+
+#[derive(Accounts)]
+#[instruction(colour: String, token_amount: u64)]
+pub struct BuyAgentTokens<'info> {
+    #[account(
+        mut,
+        seeds = [b"agent_token", colour.as_bytes()], bump = agent_token_state.bump,
+        has_one = mint
+    )]
+    pub agent_token_state: Account<'info, AgentTokenState>,
+    pub mint: Account<'info, Mint>,
+    #[account(
+        mut,
+        associated_token::mint = mint,
+        associated_token::authority = agent_token_state
+    )]
+    pub vault_token_account: Account<'info, TokenAccount>,
+    #[account(
+        init_if_needed, payer = buyer,
+        associated_token::mint = mint,
+        associated_token::authority = buyer
+    )]
+    pub buyer_token_account: Account<'info, TokenAccount>,
+    #[account(mut)]
+    pub buyer: Signer<'info>,
+    pub token_program: Program<'info, Token>,
+    pub associated_token_program: Program<'info, AssociatedToken>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+#[instruction(colour: String, token_amount: u64)]
+pub struct SellAgentTokens<'info> {
+    #[account(
+        mut,
+        seeds = [b"agent_token", colour.as_bytes()], bump = agent_token_state.bump,
+        has_one = mint
+    )]
+    pub agent_token_state: Account<'info, AgentTokenState>,
+    pub mint: Account<'info, Mint>,
+    #[account(
+        mut,
+        associated_token::mint = mint,
+        associated_token::authority = agent_token_state
+    )]
+    pub vault_token_account: Account<'info, TokenAccount>,
+    #[account(
+        mut,
+        associated_token::mint = mint,
+        associated_token::authority = seller
+    )]
+    pub seller_token_account: Account<'info, TokenAccount>,
+    #[account(mut)]
+    pub seller: Signer<'info>,
+    pub token_program: Program<'info, Token>,
+    pub associated_token_program: Program<'info, AssociatedToken>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+#[instruction(game_id: u64, platform_wallet: Pubkey)]
+pub struct CreatePrizePool<'info> {
+    #[account(
+        init, payer = authority, space = PrizePool::LEN,
+        seeds = [b"prize_pool", game_id.to_le_bytes().as_ref()], bump
+    )]
+    pub prize_pool: Account<'info, PrizePool>,
+    #[account(mut)]
+    pub authority: Signer<'info>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+#[instruction(game_id: u64, amount_lamports: u64)]
+pub struct DepositPrize<'info> {
+    #[account(
+        mut,
+        seeds = [b"prize_pool", game_id.to_le_bytes().as_ref()], bump = prize_pool.bump
+    )]
+    pub prize_pool: Account<'info, PrizePool>,
+    #[account(mut)]
+    pub depositor: Signer<'info>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+#[instruction(game_id: u64, colour: String, percentage: u8)]
+pub struct CreateTokenReward<'info> {
+    #[account(
+        seeds = [b"prize_pool", game_id.to_le_bytes().as_ref()], bump = prize_pool.bump
+    )]
+    pub prize_pool: Account<'info, PrizePool>,
+    #[account(
+        seeds = [b"agent_token", colour.as_bytes()], bump = agent_token_state.bump
+    )]
+    pub agent_token_state: Account<'info, AgentTokenState>,
+    #[account(
+        init, payer = authority, space = TokenReward::LEN,
+        seeds = [b"prize_reward", prize_pool.key().as_ref(), agent_token_state.mint.as_ref()], bump
+    )]
+    pub token_reward: Account<'info, TokenReward>,
+    #[account(mut)]
+    pub authority: Signer<'info>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+#[instruction(game_id: u64, percentages: Vec<u8>)]
+pub struct DistributePrizeRewards<'info> {
+    #[account(
+        mut,
+        seeds = [b"prize_pool", game_id.to_le_bytes().as_ref()], bump = prize_pool.bump,
+        has_one = authority
+    )]
+    pub prize_pool: Account<'info, PrizePool>,
+    #[account(mut)]
+    pub authority: Signer<'info>,
+    pub system_program: Program<'info, System>,
+    // remaining_accounts: AgentTokenState PDAs (mutable), in percentages order.
+}
+
+#[derive(Accounts)]
+#[instruction(game_id: u64)]
+pub struct ClaimPrizeReward<'info> {
+    #[account(
+        mut,
+        seeds = [b"prize_pool", game_id.to_le_bytes().as_ref()], bump = prize_pool.bump
+    )]
+    pub prize_pool: Account<'info, PrizePool>,
+    pub mint: Account<'info, Mint>,
+    #[account(
+        mut,
+        seeds = [b"prize_reward", prize_pool.key().as_ref(), mint.key().as_ref()],
+        bump = token_reward.bump,
+        has_one = mint
+    )]
+    pub token_reward: Account<'info, TokenReward>,
+    #[account(
+        init, payer = user, space = PrizeClaim::LEN,
+        seeds = [b"prize_claim", token_reward.key().as_ref(), user.key().as_ref()], bump
+    )]
+    pub prize_claim: Account<'info, PrizeClaim>,
+    #[account(
+        associated_token::mint = mint,
+        associated_token::authority = user
+    )]
+    pub user_token_account: Account<'info, TokenAccount>,
+    #[account(mut)]
+    pub user: Signer<'info>,
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+#[instruction(game_id: u64)]
+pub struct ClaimPlatformFee<'info> {
+    #[account(
+        mut,
+        seeds = [b"prize_pool", game_id.to_le_bytes().as_ref()], bump = prize_pool.bump,
+        has_one = platform_wallet
+    )]
+    pub prize_pool: Account<'info, PrizePool>,
+    #[account(mut)]
+    pub platform_wallet: Signer<'info>,
+    pub system_program: Program<'info, System>,
+}
+
 // ─────────────────────────────────────────────────────────────
 //  ENUMS
 // ─────────────────────────────────────────────────────────────
@@ -552,6 +1313,20 @@ pub enum GameStatus {
     pub game_id: u64, pub tick: u64,
     pub event_type: String, pub agent_colour: String, pub data_json: String,
 }
+#[event] pub struct MarketUpdated      { pub game_id: u64, pub market_index: u8, pub question: String }
+#[event] pub struct MarketDeleted      { pub game_id: u64, pub market_index: u8 }
+#[event] pub struct AgentTokenCreated  { pub colour: String, pub mint: Pubkey, pub authority: Pubkey }
+#[event] pub struct AgentTradingStatusChanged { pub colour: String, pub enabled: bool }
+#[event] pub struct AgentTokenPriceUpdated { pub colour: String, pub price_lamports_per_token: u64 }
+#[event] pub struct AgentTokenStatsUpdated { pub colour: String, pub games_played: u64, pub games_won: u64, pub won: bool }
+#[event] pub struct AgentTokenBought   { pub colour: String, pub buyer: Pubkey, pub token_amount: u64, pub cost_lamports: u64 }
+#[event] pub struct AgentTokenSold     { pub colour: String, pub seller: Pubkey, pub token_amount: u64, pub payout_lamports: u64 }
+#[event] pub struct PrizePoolCreated   { pub game_id: u64, pub authority: Pubkey, pub platform_wallet: Pubkey }
+#[event] pub struct PrizeDeposited     { pub game_id: u64, pub depositor: Pubkey, pub amount_lamports: u64 }
+#[event] pub struct PrizeRewardsDistributed { pub game_id: u64, pub tokens: Vec<Pubkey> }
+#[event] pub struct TokenRewardCreated { pub game_id: u64, pub mint: Pubkey, pub amount: u64, pub percentage: u8 }
+#[event] pub struct PrizeRewardClaimed { pub game_id: u64, pub user: Pubkey, pub mint: Pubkey, pub amount_lamports: u64 }
+#[event] pub struct PlatformFeeClaimed { pub game_id: u64, pub amount_lamports: u64 }
 
 // ─────────────────────────────────────────────────────────────
 //  ERRORS
@@ -568,4 +1343,14 @@ pub enum MonadSusError {
     #[msg("No bet on winning side")]       NoBetOnWinningSide,
     #[msg("Reward already claimed")]       AlreadyClaimed,
     #[msg("Winning pool is empty")]        EmptyPool,
+    #[msg("Market already has bets")]      MarketHasBets,
+    #[msg("String too long")]              QuestionTooLong,
+    #[msg("Trading is locked for this token")] TradingLocked,
+    #[msg("Vault SOL balance too low")]    InsufficientVaultSol,
+    #[msg("Percentages must sum to 100")]  WrongPercentageSum,
+    #[msg("Prize pool already distributed")] PoolAlreadyDistributed,
+    #[msg("Prize pool not distributed yet")] PoolNotDistributed,
+    #[msg("No agent tokens held")]         NoAgentTokens,
+    #[msg("Invalid token state account")]  NotWritableTokenState,
+    #[msg("Arithmetic overflow")]           Overflow,
 }

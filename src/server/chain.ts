@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
 
-const PROGRAM_ID = new PublicKey(process.env.NEXT_PUBLIC_MONADSUS_PROGRAM_ID ?? "7jhhQhPfuJZVbB7CZmmcRBvXSKXBPf3J9fpnfcJhi2qi");
+const PROGRAM_ID = new PublicKey(process.env.NEXT_PUBLIC_MONADSUS_PROGRAM_ID ?? "697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB");
 const BASE_RPC = process.env.SOLANA_RPC_URL ?? process.env.NEXT_PUBLIC_SOLANA_RPC_URL ?? "https://rpc.magicblock.app/devnet";
 const ROUTER = process.env.MAGICBLOCK_ROUTER_URL ?? "https://devnet-router.magicblock.app/";
 const DLP = new PublicKey("DELeGGvXpWV2fqJUhqcF5ZSYMS4JTLjteaAMARRSaeSh");
@@ -28,6 +28,16 @@ const vec = (items: Buffer[]) => { const l = Buffer.alloc(4); l.writeUInt32LE(it
 
 const pda = (seeds: (Buffer | Uint8Array)[], program = PROGRAM_ID) => PublicKey.findProgramAddressSync(seeds, program)[0];
 const agentPda = (c: string) => pda([Buffer.from("agent"), Buffer.from(c)]);
+const agentTokenStatePda = (c: string) => pda([Buffer.from("agent_token"), Buffer.from(c)]);
+const prizePoolPda = (id: bigint | number) => pda([Buffer.from("prize_pool"), u64(id)]);
+const readStrLen = (d: Buffer, o: number) => d.readUInt32LE(o);
+// AgentTokenState layout: [8 disc][colour str][personality str][mint 32]...
+function mintOfAgentTokenState(data: Buffer): PublicKey {
+  let o = 8;
+  o += 4 + readStrLen(data, o);
+  o += 4 + readStrLen(data, o);
+  return new PublicKey(data.subarray(o, o + 32));
+}
 const gamePda = (id: bigint | number) => pda([Buffer.from("game"), u64(id)]);
 const marketPda = (id: bigint | number, i: number) => pda([Buffer.from("market"), u64(id), u8(i)]);
 
@@ -135,6 +145,56 @@ export async function tickOnChain(gameId: number, type: string, agent: string, d
     Buffer.concat([disc("record_game_tick"), u64(gameId), str(type), str(agent), str(JSON.stringify(data ?? {}))])));
 }
 
+/**
+ * Best-effort prize payout after settlement: if a prize pool exists for this
+ * game, is undistributed with a funded prize portion, and the winner is the
+ * imposter (single winning colour), distribute 100% to that agent's token.
+ * Crew wins have no single token — the pool authority distributes manually
+ * via /trade. Any failure is reported, never thrown (game already settled).
+ */
+async function distributeWinnerPrize(gameId: number, winner: "CREW" | "IMPOSTER", imposter: string, conn: Connection): Promise<string> {
+  if (winner !== "IMPOSTER") return "crew win: distribute prizes manually via /trade";
+  const k = keypair();
+  const poolpk = prizePoolPda(gameId);
+  const poolInfo = await conn.getAccountInfo(poolpk);
+  if (!poolInfo) return "no prize pool for this game";
+  const prizeAmount = poolInfo.data.readBigUInt64LE(80); // 8 disc + 8 game + 32 authority + 32 platform
+  const distributed = poolInfo.data[104] !== 0;
+  if (distributed) return "prize pool already distributed";
+  if (prizeAmount === 0n) return "prize pool has no funds";
+  // Pool authority must be the server signer to call distribute (has_one).
+  const poolAuthority = new PublicKey(poolInfo.data.subarray(16, 48));
+  if (!poolAuthority.equals(k.publicKey)) return "prize pool authority is not the chain writer; distribute via /trade";
+  const statepk = agentTokenStatePda(imposter);
+  const stateInfo = await conn.getAccountInfo(statepk);
+  if (!stateInfo) return `no agent token created for ${imposter} yet`;
+  const mint = mintOfAgentTokenState(Buffer.from(stateInfo.data));
+  const rewardpk = pda([Buffer.from("prize_reward"), poolpk.toBuffer(), mint.toBuffer()]);
+  const pcts = Buffer.concat([Buffer.from([1, 0, 0, 0]), Buffer.from([100])]);
+  // TokenReward pots are created first (amount derived on-chain), then distributed.
+  await send(conn, ix(
+    [
+      meta(poolpk, false, false),
+      meta(statepk, false, false),
+      meta(rewardpk, false, true),
+      meta(k.publicKey, true, true),
+      meta(SystemProgram.programId, false, false),
+    ],
+    Buffer.concat([disc("create_token_reward"), u64(gameId), str(imposter), u8(100)]),
+  ));
+  await send(conn, ix(
+    [
+      meta(poolpk, false, true),
+      meta(k.publicKey, true, true),
+      meta(SystemProgram.programId, false, false),
+      meta(statepk, false, true),
+      meta(rewardpk, false, true),
+    ],
+    Buffer.concat([disc("distribute_prize_rewards"), u64(gameId), pcts]),
+  ));
+  return `prize distributed 100% to ${imposter} agent token`;
+}
+
 export async function endOnChain(gameId: number, winner: "CREW" | "IMPOSTER", imposter: string, alive: string[]) {
   const g = games.get(gameId);
   if (!g) throw new Error("unknown game");
@@ -166,6 +226,9 @@ export async function endOnChain(gameId: number, winner: "CREW" | "IMPOSTER", im
     await send(g.conn, ix([meta(gamePda(gameId), false, false), meta(marketPda(gameId, i), false, true), meta(k.publicKey, true, false)],
       Buffer.concat([disc("resolve_market_base"), u64(gameId), u8(i), bool(outcomes.get(i)!)])));
   }
+  const prizeNote = await distributeWinnerPrize(gameId, winner, imposter, g.conn).catch(
+    (e) => `prize distribution skipped: ${e instanceof Error ? e.message : String(e)}`,
+  );
   games.delete(gameId);
-  return { resolved: indices.length };
+  return { resolved: indices.length, prizeNote };
 }

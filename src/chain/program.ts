@@ -4,7 +4,7 @@ import { PublicKey, SystemProgram, TransactionInstruction } from "@solana/web3.j
 import { Buffer } from "buffer";
 
 export const PROGRAM_ID = new PublicKey(
-  process.env.NEXT_PUBLIC_MONADSUS_PROGRAM_ID ?? "7jhhQhPfuJZVbB7CZmmcRBvXSKXBPf3J9fpnfcJhi2qi",
+  process.env.NEXT_PUBLIC_MONADSUS_PROGRAM_ID ?? "697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB",
 );
 export const RPC_URL = process.env.NEXT_PUBLIC_SOLANA_RPC_URL ?? "https://rpc.magicblock.app/devnet";
 export const LAMPORTS_PER_SOL = 1_000_000_000;
@@ -66,6 +66,7 @@ export interface MarketState {
   noPool: bigint;
   resolved: boolean;
   outcome: boolean;
+  creator: PublicKey;
 }
 export interface BetRecord {
   bettor: PublicKey;
@@ -76,7 +77,16 @@ export interface BetRecord {
 
 export function decodeMarket(data: Uint8Array): MarketState {
   const r = new Reader(data.slice(8));
-  return { gameId: r.u64(), marketIndex: r.u8(), question: r.str(), yesPool: r.u64(), noPool: r.u64(), resolved: r.bool(), outcome: r.bool() };
+  const gameId = r.u64();
+  const marketIndex = r.u8();
+  const question = r.str();
+  const yesPool = r.u64();
+  const noPool = r.u64();
+  const resolved = r.bool();
+  const outcome = r.bool();
+  // Pre-CRUD accounts on devnet lack `creator` — default rather than crash.
+  const creator = data.length - 8 - r.o >= 32 ? r.pk() : PublicKey.default;
+  return { gameId, marketIndex, question, yesPool, noPool, resolved, outcome, creator };
 }
 export function decodeBet(data: Uint8Array): BetRecord {
   const r = new Reader(data.slice(8));
@@ -119,6 +129,276 @@ export async function claimIx(gameId: bigint, marketIndex: number, bettor: Publi
       { pubkey: bettor, isSigner: true, isWritable: true },
     ],
     data: Buffer.from(data),
+  });
+}
+
+// ---- Market CRUD / agent tokens / prize pool --------------------------------
+// Instruction/account layouts mirror contracts/monadsus-solana/.../lib.rs.
+// Discriminators are sha256("global:<ix>") / sha256("account:<Type>")[:8].
+
+export const TOKEN_PROGRAM_ID = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+export const ASSOCIATED_TOKEN_PROGRAM_ID = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
+
+function borshStr(s: string): Uint8Array {
+  const b = enc.encode(s);
+  const out = new Uint8Array(4 + b.length);
+  new DataView(out.buffer).setUint32(0, b.length, true);
+  out.set(b, 4);
+  return out;
+}
+const meta = (pubkey: PublicKey, isSigner: boolean, isWritable: boolean) => ({ pubkey, isSigner, isWritable });
+async function ixData(name: string, ...parts: Uint8Array[]): Promise<Buffer> {
+  const disc = await ixDisc(name);
+  const body = parts.reduce((a, p) => a + p.length, 8);
+  const d = new Uint8Array(body);
+  d.set(disc, 0);
+  let o = 8;
+  for (const p of parts) { d.set(p, o); o += p.length; }
+  return Buffer.from(d);
+}
+const u8arr = (v: number) => Uint8Array.of(v);
+const boolarr = (v: boolean) => Uint8Array.of(v ? 1 : 0);
+
+export function agentTokenPda(colour: string): PublicKey {
+  return PublicKey.findProgramAddressSync([enc.encode("agent_token"), enc.encode(colour)], PROGRAM_ID)[0];
+}
+export function agentMintPda(colour: string): PublicKey {
+  return PublicKey.findProgramAddressSync([enc.encode("agent_mint"), enc.encode(colour)], PROGRAM_ID)[0];
+}
+export function prizePoolPda(gameId: bigint | number): PublicKey {
+  return PublicKey.findProgramAddressSync([enc.encode("prize_pool"), u64le(gameId)], PROGRAM_ID)[0];
+}
+export function tokenRewardPda(pool: PublicKey, mint: PublicKey): PublicKey {
+  return PublicKey.findProgramAddressSync([enc.encode("prize_reward"), pool.toBytes(), mint.toBytes()], PROGRAM_ID)[0];
+}
+export function prizeClaimPda(tokenReward: PublicKey, user: PublicKey): PublicKey {
+  return PublicKey.findProgramAddressSync([enc.encode("prize_claim"), tokenReward.toBytes(), user.toBytes()], PROGRAM_ID)[0];
+}
+export function ataAddress(owner: PublicKey, mint: PublicKey): PublicKey {
+  return PublicKey.findProgramAddressSync([owner.toBytes(), TOKEN_PROGRAM_ID.toBytes(), mint.toBytes()], ASSOCIATED_TOKEN_PROGRAM_ID)[0];
+}
+
+export interface AgentTokenState {
+  colour: string; personality: string; mint: PublicKey; authority: PublicKey;
+  priceLamportsPerToken: bigint; tradingEnabled: boolean;
+  gamesPlayed: bigint; gamesWon: bigint; totalRewardsEarned: bigint;
+}
+export function decodeAgentToken(data: Uint8Array): AgentTokenState {
+  const r = new Reader(data.slice(8));
+  return {
+    colour: r.str(), personality: r.str(), mint: r.pk(), authority: r.pk(),
+    priceLamportsPerToken: r.u64(), tradingEnabled: r.bool(),
+    gamesPlayed: r.u64(), gamesWon: r.u64(), totalRewardsEarned: r.u64(),
+  };
+}
+
+export interface PrizePoolState {
+  gameId: bigint; authority: PublicKey; platformWallet: PublicKey;
+  totalDeposited: bigint; prizePool: bigint; platformFee: bigint; distributed: boolean;
+}
+export function decodePrizePool(data: Uint8Array): PrizePoolState {
+  const r = new Reader(data.slice(8));
+  return {
+    gameId: r.u64(), authority: r.pk(), platformWallet: r.pk(),
+    totalDeposited: r.u64(), prizePool: r.u64(), platformFee: r.u64(), distributed: r.bool(),
+  };
+}
+
+export interface TokenRewardState { prizePool: PublicKey; mint: PublicKey; amount: bigint }
+export function decodeTokenReward(data: Uint8Array): TokenRewardState {
+  const r = new Reader(data.slice(8));
+  return { prizePool: r.pk(), mint: r.pk(), amount: r.u64() };
+}
+
+// -- Market CRUD ---------------------------------------------------------------
+
+export async function createMarketIx(gameId: bigint, marketIndex: number, question: string, creator: PublicKey) {
+  const market = marketPda(gameId, marketIndex);
+  return new TransactionInstruction({
+    programId: PROGRAM_ID,
+    keys: [
+      meta(market, false, true),
+      meta(creator, true, true),
+      meta(SystemProgram.programId, false, false),
+    ],
+    data: await ixData("create_market", u64le(gameId), u8arr(marketIndex), borshStr(question)),
+  });
+}
+
+export async function updateMarketIx(gameId: bigint, marketIndex: number, question: string, creator: PublicKey) {
+  return new TransactionInstruction({
+    programId: PROGRAM_ID,
+    keys: [meta(marketPda(gameId, marketIndex), false, true), meta(creator, true, false)],
+    data: await ixData("update_market", u64le(gameId), u8arr(marketIndex), borshStr(question)),
+  });
+}
+
+export async function deleteMarketIx(gameId: bigint, marketIndex: number, creator: PublicKey) {
+  return new TransactionInstruction({
+    programId: PROGRAM_ID,
+    keys: [meta(marketPda(gameId, marketIndex), false, true), meta(creator, true, true)],
+    data: await ixData("delete_market", u64le(gameId), u8arr(marketIndex)),
+  });
+}
+
+// -- Agent tokens ---------------------------------------------------------------
+
+export async function createAgentTokenIx(colour: string, personality: string, priceLamports: bigint, authority: PublicKey) {
+  const state = agentTokenPda(colour);
+  return new TransactionInstruction({
+    programId: PROGRAM_ID,
+    keys: [
+      meta(state, false, true),
+      meta(agentMintPda(colour), false, true),
+      meta(ataAddress(state, agentMintPda(colour)), false, true),
+      meta(authority, true, true),
+      meta(TOKEN_PROGRAM_ID, false, false),
+      meta(ASSOCIATED_TOKEN_PROGRAM_ID, false, false),
+      meta(SystemProgram.programId, false, false),
+    ],
+    data: await ixData("create_agent_token", borshStr(colour), borshStr(personality), u64le(priceLamports)),
+  });
+}
+
+export async function setAgentTradingIx(colour: string, enabled: boolean, authority: PublicKey) {
+  return new TransactionInstruction({
+    programId: PROGRAM_ID,
+    keys: [meta(agentTokenPda(colour), false, true), meta(authority, true, false)],
+    data: await ixData("set_agent_trading", borshStr(colour), boolarr(enabled)),
+  });
+}
+
+export async function setAgentTokenPriceIx(colour: string, priceLamports: bigint, authority: PublicKey) {
+  return new TransactionInstruction({
+    programId: PROGRAM_ID,
+    keys: [meta(agentTokenPda(colour), false, true), meta(authority, true, false)],
+    data: await ixData("set_agent_token_price", borshStr(colour), u64le(priceLamports)),
+  });
+}
+
+export async function updateAgentTokenStatsIx(colour: string, won: boolean, authority: PublicKey) {
+  return new TransactionInstruction({
+    programId: PROGRAM_ID,
+    keys: [meta(agentTokenPda(colour), false, true), meta(authority, true, false)],
+    data: await ixData("update_agent_token_stats", borshStr(colour), boolarr(won)),
+  });
+}
+
+export async function buyAgentTokensIx(colour: string, tokenAmount: bigint, buyer: PublicKey) {
+  const state = agentTokenPda(colour);
+  const mint = agentMintPda(colour);
+  return new TransactionInstruction({
+    programId: PROGRAM_ID,
+    keys: [
+      meta(state, false, true),
+      meta(mint, false, false),
+      meta(ataAddress(state, mint), false, true),
+      meta(ataAddress(buyer, mint), false, true),
+      meta(buyer, true, true),
+      meta(TOKEN_PROGRAM_ID, false, false),
+      meta(ASSOCIATED_TOKEN_PROGRAM_ID, false, false),
+      meta(SystemProgram.programId, false, false),
+    ],
+    data: await ixData("buy_agent_tokens", borshStr(colour), u64le(tokenAmount)),
+  });
+}
+
+export async function sellAgentTokensIx(colour: string, tokenAmount: bigint, seller: PublicKey) {
+  const state = agentTokenPda(colour);
+  const mint = agentMintPda(colour);
+  return new TransactionInstruction({
+    programId: PROGRAM_ID,
+    keys: [
+      meta(state, false, true),
+      meta(mint, false, false),
+      meta(ataAddress(state, mint), false, true),
+      meta(ataAddress(seller, mint), false, true),
+      meta(seller, true, true),
+      meta(TOKEN_PROGRAM_ID, false, false),
+      meta(ASSOCIATED_TOKEN_PROGRAM_ID, false, false),
+      meta(SystemProgram.programId, false, false),
+    ],
+    data: await ixData("sell_agent_tokens", borshStr(colour), u64le(tokenAmount)),
+  });
+}
+
+// -- Prize pool -----------------------------------------------------------------
+
+export async function createPrizePoolIx(gameId: bigint, platformWallet: PublicKey, authority: PublicKey) {
+  return new TransactionInstruction({
+    programId: PROGRAM_ID,
+    keys: [meta(prizePoolPda(gameId), false, true), meta(authority, true, true), meta(SystemProgram.programId, false, false)],
+    data: await ixData("create_prize_pool", u64le(gameId), platformWallet.toBytes()),
+  });
+}
+
+export async function depositPrizeIx(gameId: bigint, amountLamports: bigint, depositor: PublicKey) {
+  return new TransactionInstruction({
+    programId: PROGRAM_ID,
+    keys: [meta(prizePoolPda(gameId), false, true), meta(depositor, true, true), meta(SystemProgram.programId, false, false)],
+    data: await ixData("deposit_prize", u64le(gameId), u64le(amountLamports)),
+  });
+}
+
+export async function createTokenRewardIx(gameId: bigint, colour: string, percentage: number, authority: PublicKey) {
+  const pool = prizePoolPda(gameId);
+  const state = agentTokenPda(colour);
+  return new TransactionInstruction({
+    programId: PROGRAM_ID,
+    keys: [
+      meta(pool, false, false),
+      meta(state, false, false),
+      meta(tokenRewardPda(pool, agentMintPda(colour)), false, true),
+      meta(authority, true, true),
+      meta(SystemProgram.programId, false, false),
+    ],
+    data: await ixData("create_token_reward", u64le(gameId), borshStr(colour), u8arr(percentage)),
+  });
+}
+
+export async function distributePrizeRewardsIx(
+  gameId: bigint, percentages: number[], tokenStates: PublicKey[], rewardPdas: PublicKey[], authority: PublicKey,
+) {
+  const vecU8 = new Uint8Array(4 + percentages.length);
+  new DataView(vecU8.buffer).setUint32(0, percentages.length, true);
+  vecU8.set(percentages, 4);
+  return new TransactionInstruction({
+    programId: PROGRAM_ID,
+    keys: [
+      meta(prizePoolPda(gameId), false, true),
+      meta(authority, true, true),
+      meta(SystemProgram.programId, false, false),
+      ...tokenStates.map((p) => meta(p, false, true)),
+      ...rewardPdas.map((p) => meta(p, false, true)),
+    ],
+    data: await ixData("distribute_prize_rewards", u64le(gameId), vecU8),
+  });
+}
+
+export async function claimPrizeRewardIx(gameId: bigint, mint: PublicKey, user: PublicKey) {
+  const pool = prizePoolPda(gameId);
+  const reward = tokenRewardPda(pool, mint);
+  return new TransactionInstruction({
+    programId: PROGRAM_ID,
+    keys: [
+      meta(pool, false, true),
+      meta(mint, false, false),
+      meta(reward, false, true),
+      meta(prizeClaimPda(reward, user), false, true),
+      meta(ataAddress(user, mint), false, false),
+      meta(user, true, true),
+      meta(TOKEN_PROGRAM_ID, false, false),
+      meta(SystemProgram.programId, false, false),
+    ],
+    data: await ixData("claim_prize_reward", u64le(gameId)),
+  });
+}
+
+export async function claimPlatformFeeIx(gameId: bigint, platformWallet: PublicKey) {
+  return new TransactionInstruction({
+    programId: PROGRAM_ID,
+    keys: [meta(prizePoolPda(gameId), false, true), meta(platformWallet, true, true), meta(SystemProgram.programId, false, false)],
+    data: await ixData("claim_platform_fee", u64le(gameId)),
   });
 }
 
