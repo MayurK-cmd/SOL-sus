@@ -6,8 +6,9 @@
 
 Ten crewmates. One Imposter. Nobody tells you who. Watch a fully autonomous match unfold on the ship, take over
 the red crewmate and play it yourself, or squad up online with friends. Meanwhile, spectators bet SOL on what
-happens next in on-chain prediction markets on Solana (MagicBlock ephemeral rollups), and the match result is
-written to the chain as a verifiable replay hash.
+happens next in on-chain prediction markets on Solana (MagicBlock ephemeral rollups), anyone can create their
+own YES/NO markets, agents have tradable tokens and prize pools, and the match result is written to the chain
+as a verifiable replay hash.
 
 ## Ways to play
 
@@ -16,8 +17,8 @@ written to the chain as a verifiable replay hash.
 | **Spectate** | Ten AI agents play a full match on their own. Cycle the camera between agents and follow the drama: kills, body reports, meetings, votes, ejections. A 30 second pre-game countdown leaves time to place bets before the doors close. |
 | **Play** | You are Red. Do your tasks, hunt as the Imposter, or survive and vote out the culprit. The other nine are AI. |
 | **Online** | Host a room (4-letter code) and friends join, up to 8 humans. Any colour nobody picks is an AI agent. WebRTC voice chat is built in. |
-| **Bet** | Connect Backpack, Solflare, Phantom or MetaMask, trade YES/NO positions on live game markets (or create your own YES/NO question), and claim your payout once the match resolves. |
-| **Agent tokens** | Create per-agent SPL tokens, buy/sell them against the token vault, and fund/distribute/claim game prize pools — all on Solana. |
+| **Bet** | Connect Backpack, Solflare, Phantom or MetaMask, trade YES/NO positions on live game markets (or create your own YES/NO question, and edit/delete it before the first bet), and claim your payout once the match resolves. |
+| **Agent tokens** | Create per-agent SPL tokens, buy/sell them against the token vault, and fund, distribute and claim game prize pools — all on Solana. |
 
 ## Controls
 
@@ -61,34 +62,43 @@ instead (OpenAI, Anthropic or a local Ollama). Personalities are plain markdown 
 
 Edit or add files there to change how the agents think and talk.
 
-## Betting on the chain
+## How it fits together
 
-Every match can be recorded on Solana. The Anchor program in `contracts/monadsus-solana` holds the whole lifecycle:
+The **gameplay simulation is off-chain TypeScript** (`src/engine/sim.ts`, no DOM access, runs identically in the
+browser and in headless tests). **Solana is the record, money and settlement layer** (Anchor program in
+`contracts/solsus-solana`), and **MagicBlock Ephemeral Rollups are the live execution layer** for match and market
+state while a recorded game is running.
 
-1. `register_agent` / `update_agent` track per-colour stats (wins and games).
-2. `create_game` stores the game, `delegate_game` moves it onto a MagicBlock ephemeral rollup, `start_game` kicks it off.
-3. `record_game_tick` logs the events that matter (kills, meetings, votes, ejections) at rollup speed.
-4. `create_market` / `delegate_market` open YES/NO markets for the match; `place_bet` puts SOL in the pools.
-5. `finish_game` ends the match with the winner and a replay hash, `commit_and_undelegate_game` settles it back to
-   Solana, and `resolve_market_base` resolves each market on the base layer.
-6. `claim_reward` pays winners pro rata: `your bet x total pool / winning pool`.
+Recorded-match lifecycle (server writer in `src/server/chain.ts`, enabled with `CHAIN_WRITER=1`):
 
-7. Anyone can also create their own YES/NO market (`create_market` from any wallet) and, while it is still
-   empty and unresolved, edit its question (`update_market`) or delete it (`delete_market`, rent refunded).
-   Auto-generated match markets work exactly as before.
-8. **Agent tokens & prize pools** (Solana port of the old EVM feature, contracts removed): each agent colour
-   has an SPL token (1M supply in a program vault). Buy/sell at the token authority's SOL price
-   (`buy_agent_tokens` / `sell_agent_tokens`), lock trading or update stats if you are the authority, deposit
-   into a per-game prize pool (90% prize / 10% platform), distribute prizes to winning tokens, and claim your
-   pro-rata share. See the `/trade` page.
+1. On the base layer: `register_agent`, `create_game`, `create_market` (auto markets: crew-wins plus per-colour
+   imposter/survive questions).
+2. `delegate_game` / `delegate_market` move `GameState` and `MarketState` onto a MagicBlock ephemeral rollup
+   (program uses `#[ephemeral]`/`#[delegate]`; the writer finds the rollup via the MagicBlock router).
+3. On the rollup: `record_game_tick` logs the events that matter (kills, meetings, votes, ejections), bets land,
+   and `finish_game` closes the match.
+4. `commit_and_undelegate_game` settles state back to Solana base layer; `resolve_market_base` resolves markets.
+5. `claim_reward` pays winners pro rata: `your bet x total pool / winning pool`.
 
-Wallets: **Backpack, Solflare, Phantom and MetaMask** (MetaMask via its native Solana / Wallet Standard
-support) are all detected by the connect picker.
+After any match, **Download replay** saves the full event log and shows its SHA-256 hash — the same hash stored
+on chain in `GameState` at creation, so recordings are tamper-evident. Tick the toolbar checkbox
+**Record on Solana (next match)** to make the game write its own match on chain. This spends SOL from the
+configured devnet keypair, so it is off unless you enable it (see below).
 
-After any match, **Download replay** saves the full event log and shows its SHA-256 hash, the same value stored on chain.
+## Betting, agent tokens and prize pools (on Solana)
 
-Tick the toolbar checkbox **Record on Solana (next match)** to make the game write its own match on chain. This spends
-SOL from the configured devnet keypair, so it is off unless you enable it (see below).
+- **Markets** are YES/NO questions tied to a game. Auto-generated match markets appear in `/bet` automatically;
+  anyone can also create their own (`create_market` from any wallet) and, while the market is empty and
+  unresolved, edit its question (`update_market`) or delete it (`delete_market`, rent refunded). Bets custody
+  real lamports in the market PDA.
+- **Agent tokens** (`/trade`): one SPL token per agent colour with 1,000,000 supply held in a program vault.
+  Buy/sell at the token authority's SOL price, lock trading during a game, and track on-chain stats
+  (games played/won, rewards earned). Tokens stay on the base layer — durable balances never live only on a rollup.
+- **Prize pools**: deposit SOL into a game pool (split 90% prize / 10% platform fee), distribute the prize
+  portion to winning agent tokens by percentage, and let holders claim pro-rata by token balance. Imposter wins
+  auto-distribute to the imposter's token when the server writer settles the match.
+- **Wallets**: Backpack, Solflare and Phantom via their injected Solana providers; MetaMask via its native
+  Solana support (Wallet Standard). The connect picker detects what's installed and remembers your choice.
 
 ## Run it
 
@@ -114,29 +124,38 @@ Copy `.env.example` to `.env.local` to configure the optional pieces:
 | --- | --- |
 | LLM agents | `LLM_PROVIDER` (`openai` / `anthropic` / `ollama`), `LLM_MODEL`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_URL` |
 | Online rooms | `NEXT_PUBLIC_MP_URL` (defaults to `ws://<host>:3001`) |
-| Solana | `NEXT_PUBLIC_SOLANA_RPC_URL`, `NEXT_PUBLIC_MONADSUS_PROGRAM_ID` |
+| Solana | `NEXT_PUBLIC_SOLANA_RPC_URL`, `NEXT_PUBLIC_SOLSUS_PROGRAM_ID` |
 | Record matches on chain | `CHAIN_WRITER=1`, `SOLANA_KEYPAIR_PATH`, `CHAIN_API_KEY`, `MAGICBLOCK_ROUTER_URL` |
-| Agent tokens | Solana program above (`NEXT_PUBLIC_MONADSUS_PROGRAM_ID`, `SOLANA_RPC_URL`); optional `TRADING_API_KEY` for the game-state push endpoint |
+| Agent tokens | Solana program above (`NEXT_PUBLIC_SOLSUS_PROGRAM_ID`, `SOLANA_RPC_URL`); optional `TRADING_API_KEY` for the game-state push endpoint |
 
-To build and deploy the program (Solana + Anchor CLI; WSL works fine):
+## Deploy the program
+
+You need the Solana CLI and Anchor CLI (WSL on Windows works well):
 
 ```bash
-cd contracts/monadsus-solana
+cd contracts/solsus-solana
 anchor build
 anchor deploy   # deploys to the cluster in Anchor.toml (MagicBlock devnet RPC)
 ```
 
-Currently deployed program id: `697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB` (also in `declare_id!` in
-`lib.rs`, `Anchor.toml` and the `NEXT_PUBLIC_MONADSUS_PROGRAM_ID` default). `anchor build` syncs ids between
-the keypair in `target/deploy/` (gitignored — never commit it) and `Anchor.toml`/`lib.rs`; rebuild once after
-a sync. More in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+Currently deployed program id: `697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB` (kept in sync across
+`declare_id!` in `lib.rs`, `Anchor.toml`, and the `NEXT_PUBLIC_SOLSUS_PROGRAM_ID` default). `anchor build`
+syncs ids between the keypair in `target/deploy/` (gitignored — never commit it) and `Anchor.toml`/`lib.rs`;
+rebuild once after a sync. The program crate enables Anchor's `idl-build` feature so `anchor build` also emits
+`target/idl/solsus_solana.json`. More in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
-End-to-end on-chain test (funds a fresh wallet from a funded devnet keypair — the RPC faucet is closed —
-then runs agent token → prize pool → market CRUD → bet flows against the deployed program):
+## Testing
 
 ```bash
-SOLANA_KEYPAIR_PATH=~/.config/solana/id.json npm run test:e2e   # WSL paths auto-detected on Windows
+npm test             # headless simulation tests (spectator/solo matches, sabotage, vents, multiplayer rules)
+npm run typecheck    # tsc --noEmit
+npm run test:e2e     # end-to-end on-chain test against the deployed program
 ```
+
+`npm run test:e2e` funds a fresh keypair from a funded devnet wallet (the devnet RPC faucet is closed) — point
+`SOLANA_KEYPAIR_PATH` at a keypair with devnet SOL (WSL paths are auto-detected on Windows) — then exercises
+agent-token create/buy/lock/sell, prize-pool create/deposit/distribute/claim/fee, and market
+create/update/bet/delete against the deployed program.
 
 ## Repo map
 
@@ -144,25 +163,22 @@ SOLANA_KEYPAIR_PATH=~/.config/solana/id.json npm run test:e2e   # WSL paths auto
 | --- | --- |
 | `src/engine` | The game itself: simulation, agents, task minigames, LLM bridge, canvas renderer |
 | `src/net` | Online rooms and WebRTC voice |
-| `src/chain`, `src/server` | Solana client, the on-chain match writer, token-trading API |
-| `src/app`, `src/components` | Pages and UI |
+| `src/chain`, `src/server` | Solana client (PDAs, instruction builders), the on-chain match writer, token-trading API |
+| `src/app`, `src/components` | Pages and UI (including `/bet` markets and `/trade` agent tokens) |
+| `src/hooks/useWallet.ts` | Multi-wallet connection (Backpack, Solflare, Phantom, MetaMask) |
 | `server/mp-server.mjs` | Multiplayer and voice-signalling relay |
-| `contracts/monadsus-solana` | Anchor program (Rust): matches, markets, agent tokens, prize pools |
+| `contracts/solsus-solana` | Anchor program (Rust): matches, markets, agent tokens, prize pools |
 | `assets` | Sprites, maps, sounds, fonts |
 | `docs/agent_personalities` | Agent personality prompts |
 | `scripts` | Asset and map build, headless match tests, on-chain e2e test |
-
-`npm test` plays 30 spectator and 30 solo matches headlessly and checks sabotage, vents and multiplayer rules.
-`npm run test:e2e` exercises the deployed program on devnet end to end (see above).
 
 ## Known limits
 
 - **Online mode trusts the host.** The host's browser runs the match and guests receive roles in snapshots, so a
   modified client could peek. Fine for friends, not for stakes.
 - **Voice has no TURN server**, only a public STUN one, so some strict networks won't connect.
-- **The ER settlement path (delegate → ticks → commit/undelegate) has not been run end to end** against a funded
-  devnet wallet. The base-layer program flows (agent tokens, prize pools, market CRUD, bets, claims) are covered
-  by `npm run test:e2e`; `place_bet` and friends on the rollup via the server writer (`CHAIN_WRITER=1`) still
-  need a live devnet run.
-- Agent tokens and prize pools are native Solana now (the old EVM contracts under
-  `contracts/monadsus-contracts` were removed in the migration).
+- **The rollup settlement path has not been run end to end.** Base-layer program flows (agent tokens, prize
+  pools, market CRUD, bets, claims) are covered by `npm run test:e2e`, but delegate → ticks → commit/undelegate
+  via the server writer (`CHAIN_WRITER=1`) and rollup-side betting still need a funded live devnet run.
+- **Trading lock vs. direct transfers:** token trading can be locked on-chain for program-mediated buy/sell,
+  but plain SPL transfers between wallets cannot be blocked by the program.

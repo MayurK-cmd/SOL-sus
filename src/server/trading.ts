@@ -1,13 +1,13 @@
 // Solana agent-token trading state + on-chain reads (port of the old EVM
 // trading server). Agent tokens and prize pools live in the Anchor program
-// (contracts/monadsus-solana); this module reads them over RPC and provides
+// (contracts/solsus-solana); this module reads them over RPC and provides
 // config for clients. The in-memory `tradingState` remains for the game
 // backend push endpoint (/api/trading/game-state), as before.
 import { createHash } from "node:crypto";
 import { Connection, PublicKey } from "@solana/web3.js";
 
 export const PROGRAM_ID = new PublicKey(
-  process.env.NEXT_PUBLIC_MONADSUS_PROGRAM_ID ?? "697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB",
+  process.env.NEXT_PUBLIC_SOLSUS_PROGRAM_ID ?? "697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB",
 );
 export const SOLANA_RPC_URL =
   process.env.SOLANA_RPC_URL ?? process.env.NEXT_PUBLIC_SOLANA_RPC_URL ?? "https://rpc.magicblock.app/devnet";
