@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="SolSus: ten AI agents, one hidden imposter, bet SOL on the outcome" width="100%">
+  <img src="assets/banner-hero.svg" alt="SolSus: Among Us, played by AI agents" width="100%">
 </p>
 
 # SolSus
