@@ -285,18 +285,20 @@ export function useWallet() {
     try { window.localStorage.removeItem(STORAGE_KEY); } catch { /* noop */ }
   }, []);
 
-  const sendTx = useCallback(
-    async (...ixs: Transaction["instructions"]) => {
+  // Everything below signs through the active wallet; `conn` picks the layer the transaction is
+  // submitted to, so a bet can go to the rollup that owns a delegated market.
+  const sendVia = useCallback(
+    async (conn: Connection, ixs: Transaction["instructions"]) => {
       const a = active.current;
       if (!a) throw new Error("Connect a wallet first (Backpack, Solflare, Phantom or MetaMask)");
-      const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
+      const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash();
       const tx = new Transaction({ recentBlockhash: blockhash, feePayer: a.publicKey }).add(...ixs);
       const serialized = tx.serialize({ requireAllSignatures: false, verifySignatures: false });
 
       if (a.legacyProvider?.signTransaction) {
         const signed = await a.legacyProvider.signTransaction(tx);
-        const sig = await connection.sendRawTransaction(signed.serialize());
-        await connection.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
+        const sig = await conn.sendRawTransaction(signed.serialize());
+        await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
         return sig;
       }
 
@@ -306,19 +308,29 @@ export function useWallet() {
       const sendFeat = w?.features?.["solana:signAndSendTransaction"];
       if (signFeat?.signTransaction) {
         const [out] = await signFeat.signTransaction({ transaction: serialized, account });
-        const sig = await connection.sendRawTransaction(out.signedTransaction);
-        await connection.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
+        const sig = await conn.sendRawTransaction(out.signedTransaction);
+        await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
         return sig;
       }
       if (sendFeat?.signAndSendTransaction) {
         const [out] = await sendFeat.signAndSendTransaction({ transaction: serialized, account });
         const sig = typeof out.signature === "string" ? out.signature : encodeBase58(out.signature);
-        await connection.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
+        await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
         return sig;
       }
       throw new Error(`Wallet ${a.id} cannot sign Solana transactions`);
     },
     [connection],
+  );
+
+  const sendTx = useCallback(
+    (...ixs: Transaction["instructions"]) => sendVia(connection, ixs),
+    [sendVia, connection],
+  );
+
+  const sendTxOn = useCallback(
+    (conn: Connection, ...ixs: Transaction["instructions"]) => sendVia(conn, ixs),
+    [sendVia],
   );
 
   return {
@@ -330,6 +342,7 @@ export function useWallet() {
     connect,
     disconnect,
     sendTx,
+    sendTxOn,
     error,
   };
 }

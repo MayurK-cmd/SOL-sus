@@ -79,17 +79,50 @@ function delegateKeys(target: PublicKey) {
   ];
 }
 
-interface ActiveGame { id: number; conn: Connection; er: Connection; markets: Record<string, number>; colours: string[] }
+interface ActiveGame {
+  id: number;
+  conn: Connection;
+  er: Connection;
+  erUrl: string;
+  delegated: boolean;
+  markets: Record<string, number>;
+  colours: string[];
+}
 const games = new Map<number, ActiveGame>();
 
-async function erEndpoint(target: PublicKey): Promise<string> {
+/** ER endpoint serving a delegated account, from the MagicBlock router (null when it has none). */
+export async function erEndpoint(target: PublicKey | string): Promise<string | null> {
+  const key = typeof target === "string" ? target : target.toBase58();
   try {
-    const r = await fetch(`${ROUTER}delegation_status?account=${target.toBase58()}`, { signal: AbortSignal.timeout(5000) });
+    const r = await fetch(`${ROUTER}delegation_status?account=${key}`, { signal: AbortSignal.timeout(5000) });
+    if (!r.ok) return null;
     const j = (await r.json()) as { fqdn?: string };
-    return j.fqdn ?? BASE_RPC;
+    if (!j.fqdn) return null;
+    return j.fqdn.startsWith("http") ? j.fqdn : `https://${j.fqdn}`;
   } catch {
-    return BASE_RPC;
+    return null;
   }
+}
+
+/** The match this server is writing, so the betting page can find live markets on the rollup. */
+export function activeGame(gameId?: number) {
+  const g = gameId != null ? games.get(gameId) : [...games.values()].sort((a, b) => b.id - a.id)[0];
+  if (!g) return null;
+  const markets = Object.entries(g.markets).map(([question, index]) => ({
+    index,
+    question,
+    pubkey: marketPda(g.id, index).toBase58(),
+  }));
+  return { gameId: g.id, erUrl: g.erUrl, baseUrl: BASE_RPC, delegated: g.delegated, markets };
+}
+
+/** Route a bet or claim to whichever layer currently owns the market account. */
+export async function betTarget(market: string) {
+  const conn = new Connection(BASE_RPC, "confirmed");
+  const info = await conn.getAccountInfo(new PublicKey(market));
+  const delegated = !!info && !info.owner.equals(PROGRAM_ID);
+  const fqdn = delegated ? await erEndpoint(market) : null;
+  return { delegated, erUrl: fqdn ?? BASE_RPC };
 }
 
 export async function startOnChain(colours: string[], gameHashHex: string) {
@@ -101,7 +134,11 @@ export async function startOnChain(colours: string[], gameHashHex: string) {
   for (const c of colours) {
     try {
       await send(conn, ix([meta(agentPda(c), false, true), meta(k.publicKey, true, true), meta(SystemProgram.programId, false, false)], Buffer.concat([disc("register_agent"), str(c)])));
-    } catch { /* already registered */ }
+    } catch (e) {
+      // register_agent is init_if_needed, so a failure here is real (rent, RPC). Agent stats must
+      // never stop a match from being recorded, so it is logged and skipped.
+      log.push(`register ${c} failed: ${e instanceof Error ? e.message : e}`);
+    }
   }
   const hash = Buffer.alloc(32);
   Buffer.from(gameHashHex.slice(0, 64), "hex").copy(hash);
@@ -125,17 +162,25 @@ export async function startOnChain(colours: string[], gameHashHex: string) {
   log.push(`${idx} markets created`);
 
   let erUrl = BASE_RPC;
+  let delegated = false;
   try {
     await send(conn, ix(delegateKeys(gamePda(id)), Buffer.concat([disc("delegate_game"), u64(id)])));
     for (const i of Object.values(markets)) await send(conn, ix(delegateKeys(marketPda(id, i)), Buffer.concat([disc("delegate_market"), u64(id), u8(i)])));
-    erUrl = await erEndpoint(gamePda(id));
+    const fqdn = await erEndpoint(gamePda(id));
+    if (!fqdn) throw new Error("router returned no fqdn for the delegated game");
+    erUrl = fqdn;
+    delegated = true;
     log.push(`delegated to ER ${erUrl}`);
   } catch (e) {
     log.push(`delegation failed (continuing on base layer): ${e instanceof Error ? e.message : e}`);
   }
-  await send(conn, ix([meta(gamePda(id), false, true), meta(k.publicKey, true, false)], Buffer.concat([disc("start_game"), u64(id)])));
-  games.set(id, { id, conn, er: new Connection(erUrl, "confirmed"), markets, colours });
-  return { gameId: id, markets, log };
+  const er = new Connection(erUrl, "confirmed");
+  // Once the game PDA is delegated it belongs to the delegation program on the base layer, so
+  // start_game has to be sent to the layer that actually owns it.
+  await send(delegated ? er : conn, ix([meta(gamePda(id), false, true), meta(k.publicKey, true, false)], Buffer.concat([disc("start_game"), u64(id)])));
+  log.push(`game ${id} running on ${delegated ? "ER" : "base layer"}`);
+  games.set(id, { id, conn, er, erUrl, delegated, markets, colours });
+  return { gameId: id, markets, erUrl, delegated, log };
 }
 
 export async function tickOnChain(gameId: number, type: string, agent: string, data: unknown) {
@@ -195,7 +240,13 @@ async function distributeWinnerPrize(gameId: number, winner: "CREW" | "IMPOSTER"
   return `prize distributed 100% to ${imposter} agent token`;
 }
 
-export async function endOnChain(gameId: number, winner: "CREW" | "IMPOSTER", imposter: string, alive: string[]) {
+export async function endOnChain(
+  gameId: number,
+  winner: "CREW" | "IMPOSTER",
+  imposter: string,
+  alive: string[],
+  replayHashHex: string,
+) {
   const g = games.get(gameId);
   if (!g) throw new Error("unknown game");
   const k = keypair();
@@ -207,8 +258,12 @@ export async function endOnChain(gameId: number, winner: "CREW" | "IMPOSTER", im
   }
   const indices = [...outcomes.keys()].sort((a, b) => a - b);
 
+  // finish_game carries the replay hash, so the hash on chain is the one the downloaded replay
+  // hashes to (src/chain/replay.ts) rather than the random commitment from create_game.
+  const replayHash = Buffer.alloc(32);
+  Buffer.from(replayHashHex.replace(/^0x/, "").slice(0, 64), "hex").copy(replayHash);
   await send(g.er, ix([meta(gamePda(gameId), false, true), meta(k.publicKey, true, false)],
-    Buffer.concat([disc("finish_game"), u64(gameId), str(imposter), str(winner), vec(indices.map((i) => bool(outcomes.get(i)!)))])));
+    Buffer.concat([disc("finish_game"), u64(gameId), str(imposter), str(winner), vec(indices.map((i) => bool(outcomes.get(i)!))), replayHash])));
   await send(g.er, ix([
     meta(k.publicKey, true, true), meta(gamePda(gameId), false, true), meta(MAGIC_PROGRAM, false, false), meta(MAGIC_CONTEXT, false, true),
     ...indices.map((i) => meta(marketPda(gameId, i), false, true)),
@@ -226,9 +281,21 @@ export async function endOnChain(gameId: number, winner: "CREW" | "IMPOSTER", im
     await send(g.conn, ix([meta(gamePda(gameId), false, false), meta(marketPda(gameId, i), false, true), meta(k.publicKey, true, false)],
       Buffer.concat([disc("resolve_market_base"), u64(gameId), u8(i), bool(outcomes.get(i)!)])));
   }
+  // Per-colour records: a colour won if its side won the match. Best effort: the match result is
+  // already on chain by now.
+  let agentsUpdated = 0;
+  for (const c of g.colours) {
+    const won = winner === "CREW" ? c !== imposter : c === imposter;
+    try {
+      await send(g.conn, ix([meta(agentPda(c), false, true), meta(k.publicKey, true, false)],
+        Buffer.concat([disc("update_agent"), str(c), bool(won)])));
+      agentsUpdated++;
+    } catch { /* stats are best-effort */ }
+  }
+
   const prizeNote = await distributeWinnerPrize(gameId, winner, imposter, g.conn).catch(
     (e) => `prize distribution skipped: ${e instanceof Error ? e.message : String(e)}`,
   );
   games.delete(gameId);
-  return { resolved: indices.length, prizeNote };
+  return { resolved: indices.length, agentsUpdated, replayHash: replayHashHex, erUrl: g.erUrl, delegated: g.delegated, prizeNote };
 }
