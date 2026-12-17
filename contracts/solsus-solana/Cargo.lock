@@ -3920,6 +3920,7 @@ dependencies = [
  "anchor-lang",
  "anchor-spl",
  "ephemeral-rollups-sdk",
+ "serde_json",
 ]
 
 [[package]]
