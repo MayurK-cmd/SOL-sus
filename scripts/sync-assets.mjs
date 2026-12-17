@@ -9,9 +9,8 @@ const dst = join(root, "public", "assets");
 
 /**
  * Resolve `rel` under `base` segment by segment, ignoring case.
- * The repo ships `Assets/`, `Assets/Fonts/` and `Assets/Images/menu/`, but the paths the
- * web app loads are lowercase; on a case-sensitive filesystem (Linux, CI, Docker) an exact
- * match fails, so every lookup goes through here.
+ * Asset subdirectories use mixed case, while the web app loads lowercase paths;
+ * resolve each segment so lookups also work on case-sensitive filesystems.
  */
 function resolveCase(base, rel) {
   let cur = base;

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
 
-/** Resolve a path under `root` ignoring case (the repo ships `Assets/`, not `assets/`). */
+/** Resolve a path under `root` ignoring case for mixed-case asset subdirectories. */
 function resolveCase(rel) {
   let cur = root;
   for (const part of rel.split("/").filter(Boolean)) {
