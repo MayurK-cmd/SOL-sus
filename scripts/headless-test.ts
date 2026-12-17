@@ -1,3 +1,6 @@
+import "./agent-api-test";
+import "./llm-match-test";
+import "./personality-test";
 // Runs full matches without a browser to sanity-check the engine.
 import { readFileSync } from "node:fs";
 import { Sim } from "../src/engine/sim";

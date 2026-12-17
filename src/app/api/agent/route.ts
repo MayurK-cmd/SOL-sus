@@ -1,95 +1,40 @@
-// Server side of the OpenClaw LLM agents: same prompts and providers as game/openclaw_agent.py
-// (OpenAI / Anthropic / Ollama), configured with the same env vars.
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { NextResponse } from "next/server";
-
+﻿import { NextResponse } from "next/server";
 export const runtime = "nodejs";
 
-interface Body {
-  kind: "dialogue" | "vote";
-  agent: string;
-  role: "CREW" | "IMPOSTER";
-  personality: string;
-  alive: string[];
-  dead: string[];
-  dialogue: { agent: string; text: string }[];
-  votes: Record<string, string | null>;
-  memory: string[];
-}
-
-const PROVIDER = () => (process.env.LLM_PROVIDER ?? "openai").toLowerCase();
-const MODEL = () => process.env.LLM_MODEL ?? (PROVIDER() === "anthropic" ? "claude-haiku-4-5" : "gpt-4o-mini");
-
-function configured() {
-  const p = PROVIDER();
-  if (p === "openai") return !!process.env.OPENAI_API_KEY;
-  if (p === "anthropic") return !!process.env.ANTHROPIC_API_KEY;
-  return p === "ollama";
-}
-
-async function personality(role: string, kind: string) {
-  const dir = process.env.AGENT_PERSONALITY_DIR ?? join(process.cwd(), "data", "agent_personalities");
-  try {
-    return (await readFile(join(dir, `${role.toLowerCase()}_${kind}.md`), "utf8")).slice(0, 1800);
-  } catch {
-    return role === "IMPOSTER" ? "You are a deceptive imposter. Blend in and deflect blame." : "You are a careful crew member who wants to find the imposter.";
-  }
-}
-
-const fmt = (d: Body["dialogue"]) => (d.length ? d.map((m) => `${m.agent}: ${m.text}`).join("\n") : "(nobody has spoken yet)");
-
-function prompt(b: Body, desc: string) {
-  const head = `You are ${b.agent}, a ${b.role} in Among Us.\n${desc}\n`;
-  if (b.kind === "dialogue") {
-    return `${head}\nMeeting called! Recent dialogue:\n${fmt(b.dialogue)}\n\nAlive: ${JSON.stringify(b.alive)}\nDead: ${JSON.stringify(b.dead)}\nYour memory: ${b.memory.slice(-3).join(", ")}\n\nWhat do you say? (Keep it under 100 characters, be natural)\n\nYour message:`;
-  }
-  return `${head}\nVoting time! Dialogue summary:\n${fmt(b.dialogue.slice(-5))}\n\nCurrent votes: ${JSON.stringify(b.votes)}\nAlive: ${JSON.stringify(b.alive)}\n\nWho do you vote for? Respond with:\n- VOTE <agent_name>\n- SKIP (vote to skip)\n\nYour vote:`;
-}
-
-async function callLlm(text: string): Promise<string> {
-  const p = PROVIDER();
-  if (p === "anthropic") {
-    const r = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-api-key": process.env.ANTHROPIC_API_KEY!, "anthropic-version": "2023-06-01" },
-      body: JSON.stringify({ model: MODEL(), max_tokens: 100, messages: [{ role: "user", content: text }] }),
-    });
-    if (!r.ok) throw new Error(`anthropic ${r.status}`);
-    return ((await r.json()).content?.[0]?.text ?? "").trim();
-  }
-  if (p === "ollama") {
-    const r = await fetch(process.env.OLLAMA_URL ?? "http://localhost:11434/api/generate", {
-      method: "POST",
-      body: JSON.stringify({ model: MODEL(), prompt: text, stream: false }),
-    });
-    if (!r.ok) throw new Error(`ollama ${r.status}`);
-    return ((await r.json()).response ?? "").trim();
-  }
-  const r = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
-    body: JSON.stringify({ model: MODEL(), max_tokens: 100, temperature: 0.7, messages: [{ role: "user", content: text }] }),
-  });
-  if (!r.ok) throw new Error(`openai ${r.status}`);
-  return ((await r.json()).choices?.[0]?.message?.content ?? "").trim();
-}
-
+type Intent = { speaker: string; act: string; target?: string; reason?: string; claimedRoom?: string; line: string; voice: string[] };
+const allowedActs = new Set(["reportBody","accuse","defend","agree","doubt","claimAlibi","skipVote","afterEjectionRight","afterEjectionWrong","idleBanter"]);
 export async function POST(req: Request) {
-  if (!configured()) return NextResponse.json({ error: "no LLM configured" }, { status: 503 });
-  const b = (await req.json()) as Body;
-  if (!b?.agent || !["dialogue", "vote"].includes(b.kind)) return NextResponse.json({ error: "bad request" }, { status: 400 });
+  const mode = process.env.LLM_MODE ?? "off";
+  if (mode !== "lite" && mode !== "full") return NextResponse.json({ error: "disabled" }, { status: 503 });
+  let input: { kind?: string; intents?: Intent[] };
+  try { input = await req.json(); } catch { return NextResponse.json({error:"invalid JSON"}, {status:400}); }
+  if (input.kind !== "rewrite" || !Array.isArray(input.intents) || input.intents.length < 1 || input.intents.length > 10) return NextResponse.json({error:"invalid request"}, {status:400});
+  const intents = input.intents;
+  if (intents.some(i => !i || typeof i.speaker !== "string" || i.speaker.length > 16 || !allowedActs.has(i.act) || typeof i.line !== "string" || i.line.length > 240 || !Array.isArray(i.voice) || i.voice.length > 5 || i.voice.some(v => typeof v !== "string" || v.length > 120))) return NextResponse.json({error:"invalid intent"}, {status:400});
+  // Reconstruct the allowlisted public fields; never forward arbitrary client fields.
+  const publicIntents = intents.map(i => ({ speaker:i.speaker, act:i.act, target:typeof i.target === "string" ? i.target.slice(0,16) : undefined, reason:typeof i.reason === "string" ? i.reason.slice(0,120) : undefined, claimedRoom:typeof i.claimedRoom === "string" ? i.claimedRoom.slice(0,40) : undefined, line:i.line, voice:i.voice }));
+  const provider = (process.env.LLM_PROVIDER ?? "openai").toLowerCase();
+  const model = process.env.LLM_MODEL ?? (provider === "anthropic" ? "claude-haiku-4-5" : "gpt-4o-mini");
+  const key = process.env.LLM_API_KEY || process.env.OPENAI_API_KEY;
+  const prompt = `Rewrite each public line in the given voice, preserving the exact meaning, target and uncertainty. Do not add facts or reveal roles. Return a compact JSON object mapping speakers to very short lines. Include only as many speakers as fit in the response; omit the rest.\n${JSON.stringify(publicIntents)}`;
   try {
-    const out = await callLlm(prompt(b, await personality(b.role, b.personality)));
-    if (b.kind === "dialogue") {
-      return NextResponse.json({ text: out.replace(/^your message:\s*/i, "").replace(/^"|"$/g, "").slice(0, 200) });
+    let url: string, headers: Record<string,string> = {"content-type":"application/json"}, body: object;
+    if (provider === "anthropic") {
+      if (!process.env.ANTHROPIC_API_KEY) return NextResponse.json({error:"unconfigured"}, {status:503});
+      url="https://api.anthropic.com/v1/messages"; headers={...headers,"x-api-key":process.env.ANTHROPIC_API_KEY,"anthropic-version":"2023-06-01"}; body={model,max_tokens:60,messages:[{role:"user",content:prompt}]};
+    } else if (provider === "ollama") {
+      url=process.env.OLLAMA_URL ?? "http://localhost:11434/api/generate"; body={model,prompt,stream:false,options:{num_predict:60}};
+    } else {
+      if (!key) return NextResponse.json({error:"unconfigured"}, {status:503});
+      url=`${(process.env.LLM_BASE_URL ?? "https://api.openai.com/v1").replace(/\/$/, "")}/chat/completions`; headers.authorization=`Bearer ${key}`; body={model,max_tokens:60,messages:[{role:"user",content:prompt}]};
     }
-    // Match the answer against the live roster case-insensitively (the Python parser upper-cased
-    // the reply and then compared it with "Blue", so LLM votes/kills never matched).
-    if (/\bSKIP\b/i.test(out)) return NextResponse.json({ target: null });
-    const hit = b.alive.find((n) => new RegExp(`\\b${n}\\b`, "i").test(out));
-    return NextResponse.json({ target: hit ?? null });
-  } catch (e) {
-    return NextResponse.json({ error: String(e) }, { status: 502 });
-  }
+    const response = await fetch(url,{method:"POST",headers,body:JSON.stringify(body),signal:AbortSignal.timeout(4000)});
+    if (!response.ok) return NextResponse.json({error:"provider unavailable"}, {status:response.status === 429 ? 429 : 502});
+    const data = await response.json();
+    const text: string = provider === "anthropic" ? data.content?.[0]?.text : provider === "ollama" ? data.response : data.choices?.[0]?.message?.content;
+    const parsed = JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g,""));
+    const lines: Record<string,string> = {};
+    for (const intent of intents) if (typeof parsed[intent.speaker] === "string" && parsed[intent.speaker].length <= 240) lines[intent.speaker] = parsed[intent.speaker];
+    return NextResponse.json({lines});
+  } catch { return NextResponse.json({error:"provider unavailable"}, {status:502}); }
 }

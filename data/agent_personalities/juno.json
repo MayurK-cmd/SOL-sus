@@ -1,0 +1,102 @@
+{
+  "id": "juno",
+  "name": "Juno",
+  "description": "Juno is confident and lively.",
+  "traits": {
+    "aggression": 0.38,
+    "taskFocus": 0.81,
+    "suspicion": 0.5,
+    "sociability": 0.19,
+    "bravery": 0.62,
+    "deceptionSkill": 0.31,
+    "talkativeness": 0.73,
+    "stubbornness": 0.42
+  },
+  "voice": [
+    "Sound confident and lively.",
+    "Use short conversational sentences.",
+    "Stick to the stated intent."
+  ],
+  "lines": {
+    "reportBody": [
+      "All right, bad news: someone is down near {room}.",
+      "All right, i spotted a loss in the {room} area.",
+      "All right, we have a loss near {room}; stay sharp.",
+      "All right, i found someone down near {room}.",
+      "All right, there is a loss by {room}.",
+      "All right, everyone, a loss was found around {room}."
+    ],
+    "accuse": [
+      "All right, something about {player} bothers me.",
+      "All right, can {player} explain where they were?",
+      "All right, i have doubts about {player}.",
+      "All right, {player} looks questionable to me.",
+      "All right, i want to hear from {player}.",
+      "All right, my attention is on {player}."
+    ],
+    "defend": [
+      "All right, i have nothing to hide.",
+      "All right, that accusation misses the mark.",
+      "All right, i am trying to help the crew.",
+      "All right, i have been keeping busy.",
+      "All right, i was focused on my own work.",
+      "All right, i did not do this."
+    ],
+    "agree": [
+      "All right, i am listening, and {player} worries me too.",
+      "All right, there may be something to that about {player}.",
+      "All right, i share the concern about {player}.",
+      "All right, i see your point about {player}.",
+      "All right, that fits my concerns about {player}.",
+      "All right, i agree we should question {player}."
+    ],
+    "doubt": [
+      "All right, i need more than that to suspect {player}.",
+      "All right, that argument about {player} feels thin.",
+      "All right, could we be wrong about {player}?",
+      "All right, i am not convinced about {player}.",
+      "All right, do we actually have observations on {player}?",
+      "All right, let us be careful before blaming {player}."
+    ],
+    "claimAlibi": [
+      "All right, i was working around {room}.",
+      "All right, check the area near {room}; I was there.",
+      "All right, i remember passing through {room}.",
+      "All right, i was near {room} earlier.",
+      "All right, i spent some time around {room}.",
+      "All right, my route took me by {room}."
+    ],
+    "skipVote": [
+      "All right, no strong lead; skip.",
+      "All right, let us not rush a call.",
+      "All right, i cannot choose fairly yet.",
+      "All right, i would rather skip for now.",
+      "All right, we should wait for better observations.",
+      "All right, i am skipping this call."
+    ],
+    "afterEjectionRight": [
+      "All right, good work trusting the observations.",
+      "All right, we got it right.",
+      "All right, that decision paid off.",
+      "All right, that was the right call.",
+      "All right, our read was right.",
+      "All right, we caught the culprit."
+    ],
+    "afterEjectionWrong": [
+      "All right, an innocent was ejected.",
+      "All right, we rushed that decision.",
+      "All right, let us learn from that call.",
+      "All right, we got that wrong.",
+      "All right, that was a mistake.",
+      "All right, we need better observations next time."
+    ],
+    "idleBanter": [
+      "All right, let us keep moving.",
+      "All right, i hope everyone is paying attention.",
+      "All right, we have work to do.",
+      "All right, anyone working on {task}?",
+      "All right, i am keeping an eye on {room}.",
+      "All right, stay safe out there."
+    ]
+  }
+}

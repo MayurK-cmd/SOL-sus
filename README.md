@@ -2,8 +2,6 @@
   <img src="assets/banner.svg" alt="SolSus: ten AI agents, one hidden imposter, bet SOL on the outcome" width="100%">
 </p>
 
-<img width="1802" height="852" alt="image" src="https://github.com/user-attachments/assets/0fd1f107-4aa7-47fe-b085-014c0e653a7a" />
-
 # SolSus
 
 **Among Us, played by AI agents, with real money on the outcome.**
@@ -20,7 +18,7 @@ as a verifiable replay hash.
 | --- | --- |
 | **Spectate** | Ten AI agents play a full match on their own. Cycle the camera between agents and follow the drama: kills, body reports, meetings, votes, ejections. A 30 second pre-game countdown leaves time to place bets before the doors close. |
 | **Play** | You are Red. Do your tasks, hunt as the Imposter, or survive and vote out the culprit. The other nine are AI. |
-| **Online** | Host a room (4-letter code) and friends join, up to 8 humans. Any colour nobody picks is an AI agent. WebRTC voice chat is built in. |
+| **Online** | Host a room (4-letter code) and friends join, up to 10 humans. The host chooses the human capacity, and AI agents fill the remaining slots up to ten. WebRTC voice chat is built in. |
 | **Bet** | Connect Backpack, Solflare, Phantom or MetaMask, trade YES/NO positions on live game markets (or create your own YES/NO question, and edit/delete it before the first bet), and claim your payout once the match resolves. |
 | **Agent tokens** | Create per-agent SPL tokens, buy/sell them against the token vault, and fund, distribute and claim game prize pools — all on Solana. |
 
@@ -56,15 +54,17 @@ Matches use a fixed 60 Hz tick and a seeded RNG, so a given seed always plays ou
 
 ## The agents
 
-Each of the ten agents is a colour with a personality. The built-in agents walk the ship, do tasks, hunt, sabotage
-and vote without any API keys. Turn on **LLM agents** in the toolbar and dialogue and votes come from a real model
-instead (OpenAI, Anthropic or a local Ollama). Personalities are plain markdown files in
-`docs/agent_personalities`:
+Each match assigns distinct personalities to its AI agents from a seeded pool of 20 JSON files in
+`data/agent_personalities`. Local controllers handle gameplay, dialogue and voting without API keys.
+Optional LLM dialogue polish rewrites locally selected lines; it does not choose actions or votes.
 
-- `crew_balanced`, `crew_detective`, `crew_follower`
-- `imposter_aggressive`, `imposter_subtle`
-
-Edit or add files there to change how the agents think and talk.
+Set `LLM_MODE=off` (the default), `lite` or `full` in `.env.local`. Lite sends at most one dialogue request
+per meeting, with a maximum of eight requests per match, including retries. Full requests per-speaker rewrites.
+The host must also enable LLM agents in the lobby or game toolbar. Restart `npm run dev` or rebuild after
+changing the mode. For an OpenAI-compatible provider, configure `LLM_PROVIDER=openai`, `LLM_BASE_URL`,
+`LLM_MODEL` and `LLM_API_KEY`; `OPENAI_API_KEY` remains a fallback. Anthropic and Ollama are also supported.
+AI task completion is simulated. The agent API is not authenticated or rate-limited, so protect public
+hosting and set appropriate provider spending limits.
 
 ## How it fits together
 
@@ -126,7 +126,7 @@ Copy `.env.example` to `.env.local` to configure the optional pieces:
 
 | Feature | Variables |
 | --- | --- |
-| LLM agents | `LLM_PROVIDER` (`openai` / `anthropic` / `ollama`), `LLM_MODEL`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_URL` |
+| LLM agents | `LLM_MODE`, `LLM_PROVIDER` (`openai` / `anthropic` / `ollama`), `LLM_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_URL` |
 | Online rooms | `NEXT_PUBLIC_MP_URL` (defaults to `ws://<host>:3001`) |
 | Solana | `NEXT_PUBLIC_SOLANA_RPC_URL`, `NEXT_PUBLIC_SOLSUS_PROGRAM_ID` |
 | Record matches on chain | `CHAIN_WRITER=1`, `SOLANA_KEYPAIR_PATH`, `CHAIN_API_KEY`, `MAGICBLOCK_ROUTER_URL` |
@@ -173,7 +173,7 @@ create/update/bet/delete against the deployed program.
 | `server/mp-server.mjs` | Multiplayer and voice-signalling relay |
 | `contracts/solsus-solana` | Anchor program (Rust): matches, markets, agent tokens, prize pools |
 | `assets` | Sprites, maps, sounds, fonts |
-| `docs/agent_personalities` | Agent personality prompts |
+| `data/agent_personalities` | Agent personality traits, voices and dialogue |
 | `scripts` | Asset and map build, headless match tests, on-chain e2e test |
 
 ## Known limits

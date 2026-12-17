@@ -1,0 +1,102 @@
+{
+  "id": "lumen",
+  "name": "Lumen",
+  "description": "Lumen is hopeful and warm.",
+  "traits": {
+    "aggression": 0.19,
+    "taskFocus": 0.62,
+    "suspicion": 0.31,
+    "sociability": 0.73,
+    "bravery": 0.42,
+    "deceptionSkill": 0.85,
+    "talkativeness": 0.54,
+    "stubbornness": 0.23
+  },
+  "voice": [
+    "Sound hopeful and warm.",
+    "Use short conversational sentences.",
+    "Stick to the stated intent."
+  ],
+  "lines": {
+    "reportBody": [
+      "Honestly, we have a casualty near {room}; stay sharp.",
+      "Honestly, i found someone down near {room}.",
+      "Honestly, there is a casualty by {room}.",
+      "Honestly, everyone, a casualty was found around {room}.",
+      "Honestly, bad news: someone is down near {room}.",
+      "Honestly, i spotted a casualty in the {room} area."
+    ],
+    "accuse": [
+      "Honestly, i have doubts about {player}.",
+      "Honestly, {player} looks a concern to me.",
+      "Honestly, i want to hear from {player}.",
+      "Honestly, my attention is on {player}.",
+      "Honestly, something about {player} bothers me.",
+      "Honestly, can {player} explain where they were?"
+    ],
+    "defend": [
+      "Honestly, i am trying to help the crew.",
+      "Honestly, i have been keeping busy.",
+      "Honestly, i was focused on my own work.",
+      "Honestly, i did not do this.",
+      "Honestly, i have nothing to hide.",
+      "Honestly, that accusation misses the mark."
+    ],
+    "agree": [
+      "Honestly, i share the concern about {player}.",
+      "Honestly, i see your point about {player}.",
+      "Honestly, that fits my concerns about {player}.",
+      "Honestly, i agree we should question {player}.",
+      "Honestly, i am listening, and {player} worries me too.",
+      "Honestly, there may be something to that about {player}."
+    ],
+    "doubt": [
+      "Honestly, could we be wrong about {player}?",
+      "Honestly, i am not convinced about {player}.",
+      "Honestly, do we actually have proof on {player}?",
+      "Honestly, let us be careful before blaming {player}.",
+      "Honestly, i need more than that to suspect {player}.",
+      "Honestly, that argument about {player} feels thin."
+    ],
+    "claimAlibi": [
+      "Honestly, i remember passing through {room}.",
+      "Honestly, i was near {room} earlier.",
+      "Honestly, i spent some time around {room}.",
+      "Honestly, my route took me by {room}.",
+      "Honestly, i was working around {room}.",
+      "Honestly, check the area near {room}; I was there."
+    ],
+    "skipVote": [
+      "Honestly, i cannot choose fairly yet.",
+      "Honestly, i would rather skip for now.",
+      "Honestly, we should wait for better proof.",
+      "Honestly, i am skipping this ballot.",
+      "Honestly, no strong lead; skip.",
+      "Honestly, let us not rush a ballot."
+    ],
+    "afterEjectionRight": [
+      "Honestly, that decision paid off.",
+      "Honestly, that was the right call.",
+      "Honestly, our read was right.",
+      "Honestly, we caught the culprit.",
+      "Honestly, good work trusting the proof.",
+      "Honestly, we got it right."
+    ],
+    "afterEjectionWrong": [
+      "Honestly, let us learn from that ballot.",
+      "Honestly, we got that wrong.",
+      "Honestly, that was a mistake.",
+      "Honestly, we need better proof next time.",
+      "Honestly, an innocent was ejected.",
+      "Honestly, we rushed that decision."
+    ],
+    "idleBanter": [
+      "Honestly, we have work to do.",
+      "Honestly, anyone working on {task}?",
+      "Honestly, i am keeping an eye on {room}.",
+      "Honestly, stay safe out there.",
+      "Honestly, let us keep moving.",
+      "Honestly, i hope everyone is paying attention."
+    ]
+  }
+}

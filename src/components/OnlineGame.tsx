@@ -12,6 +12,7 @@ import { HumanInput, Sim, SimEvent, Snapshot } from "~/engine/sim";
 import { ADMIN_MAP, CAFE_COMP, GAS_CAN_POS, GAS_CAN_RADIUS, SECURITY_MONITOR, TASKS, TaskUI } from "~/engine/tasks";
 import { shuffle, mulberry32 } from "~/engine/rng";
 import { LobbyPlayer, Room, RoomMsg } from "~/net/room";
+import { useAgentBrain } from "~/engine/llm";
 import { VoiceMesh } from "~/net/voice";
 
 const near = (e: { x: number; y: number }, p: [number, number], r: number) => Math.hypot(e.x - p[0], e.y - p[1]) <= r;
@@ -26,6 +27,9 @@ export default function OnlineGame() {
   const [name, setName] = useState("Crewmate");
   const [joinCode, setJoinCode] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [maxPlayers, setMaxPlayers] = useState(10);
+  const [llmEnabled, setLlmEnabled] = useState(false);
+  const brain = useAgentBrain();
   const [players, setPlayers] = useState<LobbyPlayer[]>([]);
   const [code, setCode] = useState("");
   const [isHost, setIsHost] = useState(false);
@@ -110,7 +114,7 @@ export default function OnlineGame() {
     const key = `${colour}:${id}`;
     if (doneTasks.current.has(key)) return;
     doneTasks.current.add(key);
-    s.taskCompleted(id);
+    s.taskCompleted(id, colour);
   };
 
   // ---- host: start the match ------------------------------------------------------
@@ -141,6 +145,7 @@ export default function OnlineGame() {
       if (m.t === "lobby") {
         lobby.current = m.players;
         setPlayers(m.players);
+        setMaxPlayers(m.maxPlayers);
         voice.current?.sync(m.players.map((p: LobbyPlayer) => p.id));
       } else if (m.t === "error") setError(m.error);
       else if (m.t === "closed" || m.t === "disconnected") {
@@ -192,7 +197,7 @@ export default function OnlineGame() {
       const r = (room.current = new Room());
       await r.connect();
       wire(r);
-      r.send({ t: "create", name });
+      r.send({ t: "create", name, maxPlayers });
       const m = await r.once("created");
       setCode(m.room);
       setIsHost(true);
@@ -306,6 +311,7 @@ export default function OnlineGame() {
       if (r.isHost) {
         Object.assign(s.input, input);
         while (acc >= DT) {
+          if (llmEnabled) brain.tick(s);
           s.step();
           tk.step(assets.current!);
           acc -= DT;
@@ -414,6 +420,7 @@ export default function OnlineGame() {
               <label>
                 Name <input value={name} maxLength={16} onChange={(e) => setName(e.target.value)} />
               </label>
+              <label>Human player slots (including host) <select value={maxPlayers} onChange={(e) => setMaxPlayers(Number(e.target.value))}>{Array.from({ length: 10 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}</select></label>
               <button className="btn" onClick={create}>Host a game</button>
               <div>
                 <input placeholder="ROOM CODE" value={joinCode} maxLength={4} onChange={(e) => setJoinCode(e.target.value.toUpperCase())} />
@@ -439,6 +446,8 @@ export default function OnlineGame() {
                   </li>
                 ))}
               </ul>
+              <p>Human players: {players.length} / {maxPlayers}</p>
+              {isHost && <label><input type="checkbox" checked={llmEnabled} onChange={(e) => setLlmEnabled(e.target.checked)} /> Enable LLM agents (uses server API configuration)</label>}
               <p>{bots} AI agent{bots === 1 ? "" : "s"} will fill the rest.</p>
               <button className="btn small" onClick={toggleVoice}>{voiceOn ? "Leave voice" : "Join voice chat"}</button>
               {isHost ? (

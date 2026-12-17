@@ -1,0 +1,102 @@
+{
+  "id": "ripple",
+  "name": "Ripple",
+  "description": "Ripple is friendly and chatty.",
+  "traits": {
+    "aggression": 0.34,
+    "taskFocus": 0.77,
+    "suspicion": 0.46,
+    "sociability": 0.15,
+    "bravery": 0.58,
+    "deceptionSkill": 0.27,
+    "talkativeness": 0.69,
+    "stubbornness": 0.38
+  },
+  "voice": [
+    "Sound friendly and chatty.",
+    "Use short conversational sentences.",
+    "Stick to the stated intent."
+  ],
+  "lines": {
+    "reportBody": [
+      "Friends, we have a discovery near {room}; stay sharp.",
+      "Friends, i found someone down near {room}.",
+      "Friends, there is a discovery by {room}.",
+      "Friends, everyone, a discovery was found around {room}.",
+      "Friends, bad news: someone is down near {room}.",
+      "Friends, i spotted a discovery in the {room} area."
+    ],
+    "accuse": [
+      "Friends, i have doubts about {player}.",
+      "Friends, {player} looks worth checking to me.",
+      "Friends, i want to hear from {player}.",
+      "Friends, my attention is on {player}.",
+      "Friends, something about {player} bothers me.",
+      "Friends, can {player} explain where they were?"
+    ],
+    "defend": [
+      "Friends, i am trying to help the crew.",
+      "Friends, i have been keeping busy.",
+      "Friends, i was focused on my own work.",
+      "Friends, i did not do this.",
+      "Friends, i have nothing to hide.",
+      "Friends, that accusation misses the mark."
+    ],
+    "agree": [
+      "Friends, i share the concern about {player}.",
+      "Friends, i see your point about {player}.",
+      "Friends, that fits my concerns about {player}.",
+      "Friends, i agree we should question {player}.",
+      "Friends, i am listening, and {player} worries me too.",
+      "Friends, there may be something to that about {player}."
+    ],
+    "doubt": [
+      "Friends, could we be wrong about {player}?",
+      "Friends, i am not convinced about {player}.",
+      "Friends, do we actually have details on {player}?",
+      "Friends, let us be careful before blaming {player}.",
+      "Friends, i need more than that to suspect {player}.",
+      "Friends, that argument about {player} feels thin."
+    ],
+    "claimAlibi": [
+      "Friends, i remember passing through {room}.",
+      "Friends, i was near {room} earlier.",
+      "Friends, i spent some time around {room}.",
+      "Friends, my route took me by {room}.",
+      "Friends, i was working around {room}.",
+      "Friends, check the area near {room}; I was there."
+    ],
+    "skipVote": [
+      "Friends, i cannot choose fairly yet.",
+      "Friends, i would rather skip for now.",
+      "Friends, we should wait for better details.",
+      "Friends, i am skipping this choice.",
+      "Friends, no strong lead; skip.",
+      "Friends, let us not rush a choice."
+    ],
+    "afterEjectionRight": [
+      "Friends, that decision paid off.",
+      "Friends, that was the right call.",
+      "Friends, our read was right.",
+      "Friends, we caught the culprit.",
+      "Friends, good work trusting the details.",
+      "Friends, we got it right."
+    ],
+    "afterEjectionWrong": [
+      "Friends, let us learn from that choice.",
+      "Friends, we got that wrong.",
+      "Friends, that was a mistake.",
+      "Friends, we need better details next time.",
+      "Friends, an innocent was ejected.",
+      "Friends, we rushed that decision."
+    ],
+    "idleBanter": [
+      "Friends, we have work to do.",
+      "Friends, anyone working on {task}?",
+      "Friends, i am keeping an eye on {room}.",
+      "Friends, stay safe out there.",
+      "Friends, let us keep moving.",
+      "Friends, i hope everyone is paying attention."
+    ]
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "id": "beacon",
+  "name": "Beacon",
+  "description": "Beacon is bold and direct.",
+  "traits": {
+    "aggression": 0.42,
+    "taskFocus": 0.85,
+    "suspicion": 0.54,
+    "sociability": 0.23,
+    "bravery": 0.66,
+    "deceptionSkill": 0.34,
+    "talkativeness": 0.77,
+    "stubbornness": 0.46
+  },
+  "voice": [
+    "Sound bold and direct.",
+    "Use short conversational sentences.",
+    "Stick to the stated intent."
+  ],
+  "lines": {
+    "reportBody": [
+      "Listen, there is a casualty by {room}.",
+      "Listen, everyone, a casualty was found around {room}.",
+      "Listen, bad news: someone is down near {room}.",
+      "Listen, i spotted a casualty in the {room} area.",
+      "Listen, we have a casualty near {room}; stay sharp.",
+      "Listen, i found someone down near {room}."
+    ],
+    "accuse": [
+      "Listen, i want to hear from {player}.",
+      "Listen, my attention is on {player}.",
+      "Listen, something about {player} bothers me.",
+      "Listen, can {player} explain where they were?",
+      "Listen, i have doubts about {player}.",
+      "Listen, {player} looks a concern to me."
+    ],
+    "defend": [
+      "Listen, i was focused on my own work.",
+      "Listen, i did not do this.",
+      "Listen, i have nothing to hide.",
+      "Listen, that accusation misses the mark.",
+      "Listen, i am trying to help the crew.",
+      "Listen, i have been keeping busy."
+    ],
+    "agree": [
+      "Listen, that fits my concerns about {player}.",
+      "Listen, i agree we should question {player}.",
+      "Listen, i am listening, and {player} worries me too.",
+      "Listen, there may be something to that about {player}.",
+      "Listen, i share the concern about {player}.",
+      "Listen, i see your point about {player}."
+    ],
+    "doubt": [
+      "Listen, do we actually have proof on {player}?",
+      "Listen, let us be careful before blaming {player}.",
+      "Listen, i need more than that to suspect {player}.",
+      "Listen, that argument about {player} feels thin.",
+      "Listen, could we be wrong about {player}?",
+      "Listen, i am not convinced about {player}."
+    ],
+    "claimAlibi": [
+      "Listen, i spent some time around {room}.",
+      "Listen, my route took me by {room}.",
+      "Listen, i was working around {room}.",
+      "Listen, check the area near {room}; I was there.",
+      "Listen, i remember passing through {room}.",
+      "Listen, i was near {room} earlier."
+    ],
+    "skipVote": [
+      "Listen, we should wait for better proof.",
+      "Listen, i am skipping this ballot.",
+      "Listen, no strong lead; skip.",
+      "Listen, let us not rush a ballot.",
+      "Listen, i cannot choose fairly yet.",
+      "Listen, i would rather skip for now."
+    ],
+    "afterEjectionRight": [
+      "Listen, our read was right.",
+      "Listen, we caught the culprit.",
+      "Listen, good work trusting the proof.",
+      "Listen, we got it right.",
+      "Listen, that decision paid off.",
+      "Listen, that was the right call."
+    ],
+    "afterEjectionWrong": [
+      "Listen, that was a mistake.",
+      "Listen, we need better proof next time.",
+      "Listen, an innocent was ejected.",
+      "Listen, we rushed that decision.",
+      "Listen, let us learn from that ballot.",
+      "Listen, we got that wrong."
+    ],
+    "idleBanter": [
+      "Listen, i am keeping an eye on {room}.",
+      "Listen, stay safe out there.",
+      "Listen, let us keep moving.",
+      "Listen, i hope everyone is paying attention.",
+      "Listen, we have work to do.",
+      "Listen, anyone working on {task}?"
+    ]
+  }
+}

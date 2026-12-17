@@ -2,7 +2,7 @@
 import { COLOUR_RGB, Colour, HEIGHT, MEETING_DIALOGUE_TICKS, MEETING_VOTE_TICKS, SPRITE_H, SPRITE_W, WIDTH } from "./constants";
 import { Assets } from "./assets";
 import { Entity, Sim, frameCount } from "./sim";
-import { GAS_CAN_POS, GAS_CAN_RADIUS, NO_OF_MISSIONS, TASKS, TaskUI } from "./tasks";
+import { GAS_CAN_POS, GAS_CAN_RADIUS, TASKS, TaskUI } from "./tasks";
 import { REACTOR_TICKS, SABOTAGE_COOLDOWN } from "./sim";
 
 export const FONT = '"RubikXB", "Rubik", Arial, sans-serif';
@@ -146,10 +146,10 @@ function drawHud(ctx: CanvasRenderingContext2D, sim: Sim, view: RenderView) {
     text(ctx, `Following: ${tc}`, 20, 70, 16, WHITE);
   }
   if (role === "IMPOSTER" && showRole) {
-    const cd = sim.killCooldown > 0 ? `Kill CD: ${Math.ceil(sim.killCooldown / 60)}s` : view.human ? "Kill ready — ENTER near crew" : "Kill ready";
+    const cd = sim.killCooldown > 0 ? `Kill CD: ${Math.ceil(sim.killCooldown / 60)}s` : view.human ? "Kill ready â€” ENTER near crew" : "Kill ready";
     text(ctx, cd, 20, 93, 16, sim.killCooldown > 0 ? "rgb(255,100,100)" : "rgb(255,220,120)");
   }
-  text(ctx, view.human ? "WASD move · SPACE act · ENTER kill · TAB map" : "TAB camera · 1-9 pick agent", 20, 110, 16, "rgb(150,150,150)");
+  text(ctx, view.human ? "WASD move Â· SPACE act Â· ENTER kill Â· TAB map" : "TAB camera Â· 1-9 pick agent", 20, 110, 16, "rgb(150,150,150)");
 
   // roster
   panel(ctx, WIDTH - 180, 10, 170, 22 * sim.allColours.length + 10, 0.55);
@@ -307,9 +307,10 @@ function drawFreeplayHud(ctx: CanvasRenderingContext2D, sim: Sim, a: Assets, vie
     const targets = sim.allColours.length - 1;
     bar(ctx, (WIDTH - 350) / 2, 10, kills / targets, "rgb(255,0,0)", "K I L L   A L L   C R E W", WHITE);
   } else {
-    const done = Math.min(NO_OF_MISSIONS, sim.tasksDone);
+    const goal = Math.max(1, sim.taskGoal);
+    const done = Math.min(goal, sim.tasksDone);
     const col = done >= 5 ? "rgb(0,255,0)" : done < 2 ? "rgb(255,0,0)" : "rgb(135,206,235)";
-    bar(ctx, (WIDTH - 350) / 2, 10, done / NO_OF_MISSIONS, col, "Total Tasks Completed", done >= 5 ? "#000" : WHITE);
+    bar(ctx, (WIDTH - 350) / 2, 10, done / goal, col, "Total Tasks Completed", done / goal >= 0.625 ? "#000" : WHITE);
   }
 
   // crew task list (draw_missions_box)
@@ -321,11 +322,11 @@ function drawFreeplayHud(ctx: CanvasRenderingContext2D, sim: Sim, a: Assets, vie
       const done = tasks?.done.has(t.id);
       let title = t.title;
       if (t.id === "fuel" && !done) title += tasks?.hasGasCan ? " (have gas can)" : " (fetch gas can first)";
-      text(ctx, (done ? "✔ " : "• ") + title, 20, 178 + i * 24, 14, done ? "rgb(100,255,100)" : WHITE);
+      text(ctx, (done ? "âœ” " : "â€¢ ") + title, 20, 178 + i * 24, 14, done ? "rgb(100,255,100)" : WHITE);
     });
   }
 
-  // ability icons (bottom-right), dimmed on cooldown with seconds beneath — game.py display_*_icon
+  // ability icons (bottom-right), dimmed on cooldown with seconds beneath â€” game.py display_*_icon
   const img = (k: string) => a.images[k];
   const icon = (k: string, x: number, y: number, secs: number) => {
     const i = img(secs > 0 ? k.replace(".png", "_dim.png") : k);
@@ -349,7 +350,7 @@ function drawFreeplayHud(ctx: CanvasRenderingContext2D, sim: Sim, a: Assets, vie
     text(ctx, "Crew: stand at the reactor panel and press SHIFT", WIDTH / 2, 94, 16, WHITE, "center");
     void REACTOR_TICKS;
   } else if (sim.night) {
-    text(ctx, "LIGHTS OUT — fix them at the breaker (CTRL)", WIDTH / 2, 56, 22, "rgb(255,220,120)", "center");
+    text(ctx, "LIGHTS OUT â€” fix them at the breaker (CTRL)", WIDTH / 2, 56, 22, "rgb(255,220,120)", "center");
   }
   void SABOTAGE_COOLDOWN;
 

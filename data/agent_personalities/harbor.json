@@ -1,0 +1,102 @@
+{
+  "id": "harbor",
+  "name": "Harbor",
+  "description": "Harbor is protective and steady.",
+  "traits": {
+    "aggression": 0.58,
+    "taskFocus": 0.27,
+    "suspicion": 0.69,
+    "sociability": 0.38,
+    "bravery": 0.81,
+    "deceptionSkill": 0.5,
+    "talkativeness": 0.19,
+    "stubbornness": 0.62
+  },
+  "voice": [
+    "Sound protective and steady.",
+    "Use short conversational sentences.",
+    "Stick to the stated intent."
+  ],
+  "lines": {
+    "reportBody": [
+      "Team, there is a discovery by {room}.",
+      "Team, everyone, a discovery was found around {room}.",
+      "Team, bad news: someone is down near {room}.",
+      "Team, i spotted a discovery in the {room} area.",
+      "Team, we have a discovery near {room}; stay sharp.",
+      "Team, i found someone down near {room}."
+    ],
+    "accuse": [
+      "Team, i want to hear from {player}.",
+      "Team, my attention is on {player}.",
+      "Team, something about {player} bothers me.",
+      "Team, can {player} explain where they were?",
+      "Team, i have doubts about {player}.",
+      "Team, {player} looks worth checking to me."
+    ],
+    "defend": [
+      "Team, i was focused on my own work.",
+      "Team, i did not do this.",
+      "Team, i have nothing to hide.",
+      "Team, that accusation misses the mark.",
+      "Team, i am trying to help the crew.",
+      "Team, i have been keeping busy."
+    ],
+    "agree": [
+      "Team, that fits my concerns about {player}.",
+      "Team, i agree we should question {player}.",
+      "Team, i am listening, and {player} worries me too.",
+      "Team, there may be something to that about {player}.",
+      "Team, i share the concern about {player}.",
+      "Team, i see your point about {player}."
+    ],
+    "doubt": [
+      "Team, do we actually have details on {player}?",
+      "Team, let us be careful before blaming {player}.",
+      "Team, i need more than that to suspect {player}.",
+      "Team, that argument about {player} feels thin.",
+      "Team, could we be wrong about {player}?",
+      "Team, i am not convinced about {player}."
+    ],
+    "claimAlibi": [
+      "Team, i spent some time around {room}.",
+      "Team, my route took me by {room}.",
+      "Team, i was working around {room}.",
+      "Team, check the area near {room}; I was there.",
+      "Team, i remember passing through {room}.",
+      "Team, i was near {room} earlier."
+    ],
+    "skipVote": [
+      "Team, we should wait for better details.",
+      "Team, i am skipping this choice.",
+      "Team, no strong lead; skip.",
+      "Team, let us not rush a choice.",
+      "Team, i cannot choose fairly yet.",
+      "Team, i would rather skip for now."
+    ],
+    "afterEjectionRight": [
+      "Team, our read was right.",
+      "Team, we caught the culprit.",
+      "Team, good work trusting the details.",
+      "Team, we got it right.",
+      "Team, that decision paid off.",
+      "Team, that was the right call."
+    ],
+    "afterEjectionWrong": [
+      "Team, that was a mistake.",
+      "Team, we need better details next time.",
+      "Team, an innocent was ejected.",
+      "Team, we rushed that decision.",
+      "Team, let us learn from that choice.",
+      "Team, we got that wrong."
+    ],
+    "idleBanter": [
+      "Team, i am keeping an eye on {room}.",
+      "Team, stay safe out there.",
+      "Team, let us keep moving.",
+      "Team, i hope everyone is paying attention.",
+      "Team, we have work to do.",
+      "Team, anyone working on {task}?"
+    ]
+  }
+}

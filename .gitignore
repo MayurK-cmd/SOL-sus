@@ -6,3 +6,4 @@ public/assets/
 public/data/map.json
 data/agent_personalities/
 *.tsbuildinfo
+brag-output/work/

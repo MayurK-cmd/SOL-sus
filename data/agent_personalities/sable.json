@@ -1,0 +1,102 @@
+{
+  "id": "sable",
+  "name": "Sable",
+  "description": "Patient and observant; builds trust and avoids unnecessary risks.",
+  "traits": {
+    "aggression": 0.25,
+    "taskFocus": 0.31,
+    "suspicion": 0.73,
+    "sociability": 0.7,
+    "bravery": 0.85,
+    "deceptionSkill": 0.85,
+    "talkativeness": 0.23,
+    "stubbornness": 0.66
+  },
+  "voice": [
+    "Sound dry and skeptical.",
+    "Use short conversational sentences.",
+    "Stick to the stated intent."
+  ],
+  "lines": {
+    "reportBody": [
+      "Frankly, i found someone down near {room}.",
+      "Frankly, there is a person down by {room}.",
+      "Frankly, everyone, a person down was found around {room}.",
+      "Frankly, bad news: someone is down near {room}.",
+      "Frankly, i spotted a person down in the {room} area.",
+      "Frankly, we have a person down near {room}; stay sharp."
+    ],
+    "accuse": [
+      "Frankly, {player} looks unsettling to me.",
+      "Frankly, i want to hear from {player}.",
+      "Frankly, my attention is on {player}.",
+      "Frankly, something about {player} bothers me.",
+      "Frankly, can {player} explain where they were?",
+      "Frankly, i have doubts about {player}."
+    ],
+    "defend": [
+      "Frankly, i have been keeping busy.",
+      "Frankly, i was focused on my own work.",
+      "Frankly, i did not do this.",
+      "Frankly, i have nothing to hide.",
+      "Frankly, that accusation misses the mark.",
+      "Frankly, i am trying to help the crew."
+    ],
+    "agree": [
+      "Frankly, i see your point about {player}.",
+      "Frankly, that fits my concerns about {player}.",
+      "Frankly, i agree we should question {player}.",
+      "Frankly, i am listening, and {player} worries me too.",
+      "Frankly, there may be something to that about {player}.",
+      "Frankly, i share the concern about {player}."
+    ],
+    "doubt": [
+      "Frankly, i am not convinced about {player}.",
+      "Frankly, do we actually have clues on {player}?",
+      "Frankly, let us be careful before blaming {player}.",
+      "Frankly, i need more than that to suspect {player}.",
+      "Frankly, that argument about {player} feels thin.",
+      "Frankly, could we be wrong about {player}?"
+    ],
+    "claimAlibi": [
+      "Frankly, i was near {room} earlier.",
+      "Frankly, i spent some time around {room}.",
+      "Frankly, my route took me by {room}.",
+      "Frankly, i was working around {room}.",
+      "Frankly, check the area near {room}; I was there.",
+      "Frankly, i remember passing through {room}."
+    ],
+    "skipVote": [
+      "Frankly, i would rather skip for now.",
+      "Frankly, we should wait for better clues.",
+      "Frankly, i am skipping this verdict.",
+      "Frankly, no strong lead; skip.",
+      "Frankly, let us not rush a verdict.",
+      "Frankly, i cannot choose fairly yet."
+    ],
+    "afterEjectionRight": [
+      "Frankly, that was the right call.",
+      "Frankly, our read was right.",
+      "Frankly, we caught the culprit.",
+      "Frankly, good work trusting the clues.",
+      "Frankly, we got it right.",
+      "Frankly, that decision paid off."
+    ],
+    "afterEjectionWrong": [
+      "Frankly, we got that wrong.",
+      "Frankly, that was a mistake.",
+      "Frankly, we need better clues next time.",
+      "Frankly, an innocent was ejected.",
+      "Frankly, we rushed that decision.",
+      "Frankly, let us learn from that verdict."
+    ],
+    "idleBanter": [
+      "Frankly, anyone working on {task}?",
+      "Frankly, i am keeping an eye on {room}.",
+      "Frankly, stay safe out there.",
+      "Frankly, let us keep moving.",
+      "Frankly, i hope everyone is paying attention.",
+      "Frankly, we have work to do."
+    ]
+  }
+}

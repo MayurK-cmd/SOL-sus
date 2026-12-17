@@ -1,0 +1,102 @@
+{
+  "id": "glimmer",
+  "name": "Glimmer",
+  "description": "Glimmer is playful and light.",
+  "traits": {
+    "aggression": 0.31,
+    "taskFocus": 0.73,
+    "suspicion": 0.42,
+    "sociability": 0.85,
+    "bravery": 0.54,
+    "deceptionSkill": 0.23,
+    "talkativeness": 0.66,
+    "stubbornness": 0.34
+  },
+  "voice": [
+    "Sound playful and light.",
+    "Use short conversational sentences.",
+    "Stick to the stated intent."
+  ],
+  "lines": {
+    "reportBody": [
+      "Well, i found someone down near {room}.",
+      "Well, there is a casualty by {room}.",
+      "Well, everyone, a casualty was found around {room}.",
+      "Well, bad news: someone is down near {room}.",
+      "Well, i spotted a casualty in the {room} area.",
+      "Well, we have a casualty near {room}; stay sharp."
+    ],
+    "accuse": [
+      "Well, {player} looks a concern to me.",
+      "Well, i want to hear from {player}.",
+      "Well, my attention is on {player}.",
+      "Well, something about {player} bothers me.",
+      "Well, can {player} explain where they were?",
+      "Well, i have doubts about {player}."
+    ],
+    "defend": [
+      "Well, i have been keeping busy.",
+      "Well, i was focused on my own work.",
+      "Well, i did not do this.",
+      "Well, i have nothing to hide.",
+      "Well, that accusation misses the mark.",
+      "Well, i am trying to help the crew."
+    ],
+    "agree": [
+      "Well, i see your point about {player}.",
+      "Well, that fits my concerns about {player}.",
+      "Well, i agree we should question {player}.",
+      "Well, i am listening, and {player} worries me too.",
+      "Well, there may be something to that about {player}.",
+      "Well, i share the concern about {player}."
+    ],
+    "doubt": [
+      "Well, i am not convinced about {player}.",
+      "Well, do we actually have proof on {player}?",
+      "Well, let us be careful before blaming {player}.",
+      "Well, i need more than that to suspect {player}.",
+      "Well, that argument about {player} feels thin.",
+      "Well, could we be wrong about {player}?"
+    ],
+    "claimAlibi": [
+      "Well, i was near {room} earlier.",
+      "Well, i spent some time around {room}.",
+      "Well, my route took me by {room}.",
+      "Well, i was working around {room}.",
+      "Well, check the area near {room}; I was there.",
+      "Well, i remember passing through {room}."
+    ],
+    "skipVote": [
+      "Well, i would rather skip for now.",
+      "Well, we should wait for better proof.",
+      "Well, i am skipping this ballot.",
+      "Well, no strong lead; skip.",
+      "Well, let us not rush a ballot.",
+      "Well, i cannot choose fairly yet."
+    ],
+    "afterEjectionRight": [
+      "Well, that was the right call.",
+      "Well, our read was right.",
+      "Well, we caught the culprit.",
+      "Well, good work trusting the proof.",
+      "Well, we got it right.",
+      "Well, that decision paid off."
+    ],
+    "afterEjectionWrong": [
+      "Well, we got that wrong.",
+      "Well, that was a mistake.",
+      "Well, we need better proof next time.",
+      "Well, an innocent was ejected.",
+      "Well, we rushed that decision.",
+      "Well, let us learn from that ballot."
+    ],
+    "idleBanter": [
+      "Well, anyone working on {task}?",
+      "Well, i am keeping an eye on {room}.",
+      "Well, stay safe out there.",
+      "Well, let us keep moving.",
+      "Well, i hope everyone is paying attention.",
+      "Well, we have work to do."
+    ]
+  }
+}

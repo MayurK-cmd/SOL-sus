@@ -1,0 +1,102 @@
+{
+  "id": "quill",
+  "name": "Quill",
+  "description": "Quill is thoughtful and formal.",
+  "traits": {
+    "aggression": 0.81,
+    "taskFocus": 0.5,
+    "suspicion": 0.19,
+    "sociability": 0.62,
+    "bravery": 0.31,
+    "deceptionSkill": 0.73,
+    "talkativeness": 0.42,
+    "stubbornness": 0.85
+  },
+  "voice": [
+    "Sound thoughtful and formal.",
+    "Use short conversational sentences.",
+    "Stick to the stated intent."
+  ],
+  "lines": {
+    "reportBody": [
+      "Consider this: i spotted a casualty in the {room} area.",
+      "Consider this: we have a casualty near {room}; stay sharp.",
+      "Consider this: i found someone down near {room}.",
+      "Consider this: there is a casualty by {room}.",
+      "Consider this: everyone, a casualty was found around {room}.",
+      "Consider this: bad news: someone is down near {room}."
+    ],
+    "accuse": [
+      "Consider this: can {player} explain where they were?",
+      "Consider this: i have doubts about {player}.",
+      "Consider this: {player} looks a concern to me.",
+      "Consider this: i want to hear from {player}.",
+      "Consider this: my attention is on {player}.",
+      "Consider this: something about {player} bothers me."
+    ],
+    "defend": [
+      "Consider this: that accusation misses the mark.",
+      "Consider this: i am trying to help the crew.",
+      "Consider this: i have been keeping busy.",
+      "Consider this: i was focused on my own work.",
+      "Consider this: i did not do this.",
+      "Consider this: i have nothing to hide."
+    ],
+    "agree": [
+      "Consider this: there may be something to that about {player}.",
+      "Consider this: i share the concern about {player}.",
+      "Consider this: i see your point about {player}.",
+      "Consider this: that fits my concerns about {player}.",
+      "Consider this: i agree we should question {player}.",
+      "Consider this: i am listening, and {player} worries me too."
+    ],
+    "doubt": [
+      "Consider this: that argument about {player} feels thin.",
+      "Consider this: could we be wrong about {player}?",
+      "Consider this: i am not convinced about {player}.",
+      "Consider this: do we actually have proof on {player}?",
+      "Consider this: let us be careful before blaming {player}.",
+      "Consider this: i need more than that to suspect {player}."
+    ],
+    "claimAlibi": [
+      "Consider this: check the area near {room}; I was there.",
+      "Consider this: i remember passing through {room}.",
+      "Consider this: i was near {room} earlier.",
+      "Consider this: i spent some time around {room}.",
+      "Consider this: my route took me by {room}.",
+      "Consider this: i was working around {room}."
+    ],
+    "skipVote": [
+      "Consider this: let us not rush a ballot.",
+      "Consider this: i cannot choose fairly yet.",
+      "Consider this: i would rather skip for now.",
+      "Consider this: we should wait for better proof.",
+      "Consider this: i am skipping this ballot.",
+      "Consider this: no strong lead; skip."
+    ],
+    "afterEjectionRight": [
+      "Consider this: we got it right.",
+      "Consider this: that decision paid off.",
+      "Consider this: that was the right call.",
+      "Consider this: our read was right.",
+      "Consider this: we caught the culprit.",
+      "Consider this: good work trusting the proof."
+    ],
+    "afterEjectionWrong": [
+      "Consider this: we rushed that decision.",
+      "Consider this: let us learn from that ballot.",
+      "Consider this: we got that wrong.",
+      "Consider this: that was a mistake.",
+      "Consider this: we need better proof next time.",
+      "Consider this: an innocent was ejected."
+    ],
+    "idleBanter": [
+      "Consider this: i hope everyone is paying attention.",
+      "Consider this: we have work to do.",
+      "Consider this: anyone working on {task}?",
+      "Consider this: i am keeping an eye on {room}.",
+      "Consider this: stay safe out there.",
+      "Consider this: let us keep moving."
+    ]
+  }
+}

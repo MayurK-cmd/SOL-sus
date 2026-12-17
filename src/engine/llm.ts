@@ -1,113 +1,67 @@
-"use client";
-// Browser side of the OpenClaw LLM agents (game/openclaw_agent.py). Dialogue and votes are
-// requested from /api/agent when a meeting reaches the matching phase; until an answer arrives
-// the agent simply waits its turn, and after a timeout falls back to SimpleAgent.
+﻿"use client";
 import { useRef } from "react";
-import type { Colour } from "./constants";
-import type { Action } from "./agents";
+import { SimpleAgent, type PublicIntent } from "./agents";
 import type { Sim } from "./sim";
+import { COLOURS } from "./constants";
+import { BUILD_LLM_MODE } from "./llm-mode.generated";
 
-const PERSONALITIES = {
-  IMPOSTER: ["aggressive", "subtle"],
-  CREW: ["detective", "follower", "balanced"],
-} as const;
-const TIMEOUT_TICKS = 240;
-
-type Slot = { state: "pending" | "ready" | "failed"; since: number; text?: string; target?: Colour | null };
-
-export function useAgentBrain() {
-  const ref = useRef<LlmBrain | null>(null);
-  if (!ref.current) ref.current = new LlmBrain();
-  return ref.current;
-}
-
+export type LlmMode = "off" | "lite" | "full";
+export function useAgentBrain() { const ref = useRef<LlmBrain | null>(null); if (!ref.current) ref.current = new LlmBrain(); return ref.current; }
+/** Optional text polish only. Requests never block the simulation or choose actions. */
 export class LlmBrain {
-  private dialogue = new Map<Colour, Slot>();
-  private votes = new Map<Colour, Slot>();
-  private personality = new Map<Colour, string>();
-  private lastPhase = -1;
-  private lastMeetingTick = -1;
-  private disabled = false;
-  private memory = new Map<Colour, string[]>();
-
-  /** Called every sim tick while LLM mode is on. */
+  private sim: Sim | null = null;
+  private phase = -1;
+  private calls = 0;
+  private requested = false;
+  private busy = false;
+  constructor(private mode: LlmMode = BUILD_LLM_MODE, private send: typeof fetch = fetch) {}
+  get callCount() { return this.calls; }
   tick(sim: Sim) {
-    if (this.disabled) {
-      sim.llm = null;
-      return;
-    }
-    sim.llm = (c, obs) => this.decide(sim, c, obs.meeting_phase);
-    if (sim.phase !== "meeting") {
-      this.lastPhase = -1;
-      return;
-    }
-    if (sim.meetingTimer === 0 && sim.meetingPhase === 0 && this.lastMeetingTick !== sim.tick) {
-      this.dialogue.clear();
-      this.votes.clear();
-      this.lastMeetingTick = sim.tick;
-    }
-    if (sim.meetingPhase !== this.lastPhase) {
-      this.lastPhase = sim.meetingPhase;
-      if (sim.meetingPhase === 1) this.requestAll(sim, "dialogue");
-      if (sim.meetingPhase === 2) this.requestAll(sim, "vote");
-    }
-  }
-
-  private persona(sim: Sim, c: Colour) {
-    let p = this.personality.get(c);
-    if (!p) {
-      const list = PERSONALITIES[sim.role(c)];
-      p = list[Math.floor(Math.random() * list.length)];
-      this.personality.set(c, p);
-    }
-    return p;
-  }
-
-  private requestAll(sim: Sim, kind: "dialogue" | "vote") {
-    const slots = kind === "dialogue" ? this.dialogue : this.votes;
+    if (this.sim !== sim) { this.sim = sim; this.calls = 0; this.phase = -1; this.busy = false; this.requested = false; }
+    if (sim.phase !== "meeting") { this.phase = -1; this.requested = false; return; }
+    if (sim.meetingPhase === this.phase) return;
+    this.phase = sim.meetingPhase;
+    if (sim.meetingPhase > 1 || this.requested || this.mode === "off" || this.busy || (this.mode === "lite" && this.calls >= 8)) return;
+    this.requested = true;
+    const intents: PublicIntent[] = [];
     for (const c of sim.aliveColours()) {
       if (sim.humans.has(c)) continue;
-      slots.set(c, { state: "pending", since: sim.tick });
-      const body = {
-        kind,
-        agent: c,
-        role: sim.role(c),
-        personality: this.persona(sim, c),
-        alive: sim.aliveColours().filter((x) => x !== c),
-        dead: sim.allColours.filter((x) => !sim.ent(x).alive),
-        dialogue: sim.dialogueMessages.map((m) => ({ agent: m.colour, text: m.text })),
-        votes: Object.fromEntries(sim.votes),
-        memory: this.memory.get(c) ?? [],
-      };
-      fetch("/api/agent", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
-        .then(async (r) => {
-          if (r.status === 503) {
-            this.disabled = true; // no API key configured on the server
-            throw new Error("llm not configured");
-          }
-          if (!r.ok) throw new Error(String(r.status));
-          return r.json() as Promise<{ text?: string; target?: Colour | null }>;
-        })
-        .then((j) => {
-          const s = slots.get(c);
-          if (s) Object.assign(s, { state: "ready", text: j.text, target: j.target });
-        })
-        .catch(() => {
-          const s = slots.get(c);
-          if (s) s.state = "failed";
-        });
+      const agent = sim.agents.get(c);
+      if (agent instanceof SimpleAgent) intents.push(agent.intent ?? agent.prepareIntent(sim.observation(c)));
     }
+    if (!intents.length) return;
+    this.busy = true;
+    const run = async () => {
+      if (this.mode === "lite") await this.rewrite(sim, intents);
+      else for (const intent of intents) {
+        if (this.sim !== sim || sim.phase !== "meeting" || sim.meetingPhase > 1) break;
+        await this.rewrite(sim, [intent]);
+      }
+    };
+    void run().finally(() => { if (this.sim === sim) this.busy = false; });
   }
-
-  private decide(sim: Sim, c: Colour, phase: string): Action | "wait" | null {
-    if (sim.humans.has(c)) return null;
-    const slots = phase === "dialogue" ? this.dialogue : phase === "voting" ? this.votes : null;
-    const s = slots?.get(c);
-    if (!s || s.state === "failed") return null;
-    if (s.state === "pending") return sim.tick - s.since > TIMEOUT_TICKS ? null : "wait";
-    if (phase === "dialogue") return s.text ? { type: "SPEAK", data: s.text } : null;
-    const alive = sim.aliveColours();
-    const t = s.target && alive.includes(s.target) && s.target !== c ? s.target : null;
-    return { type: "VOTE", data: t };
+  private async rewrite(sim: Sim, intents: PublicIntent[]) {
+    const body = { kind: "rewrite", intents: intents.map(({speaker,act,target,claimedRoom,line,voice}) => ({speaker,act,target,claimedRoom,line,voice})) };
+    for (let attempt = 0; attempt < 2 && (this.mode !== "lite" || this.calls < 8); attempt++) {
+      const controller = new AbortController();
+      let timer: ReturnType<typeof setTimeout>;
+      const timeout = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => { controller.abort(); reject(new Error("timeout")); }, 4000); });
+      try {
+        this.calls++;
+        const res = await Promise.race([this.send("/api/agent", { method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify(body), signal:controller.signal }), timeout]);
+        if (res.status === 429 && attempt === 0 && (this.mode !== "lite" || this.calls < 8)) { await new Promise(resolve => setTimeout(resolve, 250)); continue; }
+        if (!res.ok) return;
+        const result = await res.json() as { lines?: Record<string,string> };
+        if (this.sim !== sim || sim.phase !== "meeting" || sim.meetingPhase > 1) return;
+        for (const intent of intents) {
+          const agent = sim.agents.get(intent.speaker); const line = result.lines?.[intent.speaker];
+          if (agent instanceof SimpleAgent && !agent.hasSpoken && agent.intent === intent && typeof line === "string" && line.length <= 240) {
+            const mentionsOther = COLOURS.some(c => c !== intent.speaker && c !== intent.target && new RegExp(`\\b${c}\\b`, "i").test(line));
+            if (!mentionsOther && !/\b(imposter|impostor)\b/i.test(line)) intent.line = line;
+          }
+        }
+        return;
+      } catch { return; } finally { clearTimeout(timer!); }
+    }
   }
 }

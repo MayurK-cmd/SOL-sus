@@ -1,0 +1,102 @@
+{
+  "id": "tango",
+  "name": "Tango",
+  "description": "Tango is spirited and encouraging.",
+  "traits": {
+    "aggression": 0.15,
+    "taskFocus": 0.58,
+    "suspicion": 0.27,
+    "sociability": 0.69,
+    "bravery": 0.38,
+    "deceptionSkill": 0.81,
+    "talkativeness": 0.5,
+    "stubbornness": 0.19
+  },
+  "voice": [
+    "Sound spirited and encouraging.",
+    "Use short conversational sentences.",
+    "Stick to the stated intent."
+  ],
+  "lines": {
+    "reportBody": [
+      "Heads up, there is a loss by {room}.",
+      "Heads up, everyone, a loss was found around {room}.",
+      "Heads up, bad news: someone is down near {room}.",
+      "Heads up, i spotted a loss in the {room} area.",
+      "Heads up, we have a loss near {room}; stay sharp.",
+      "Heads up, i found someone down near {room}."
+    ],
+    "accuse": [
+      "Heads up, i want to hear from {player}.",
+      "Heads up, my attention is on {player}.",
+      "Heads up, something about {player} bothers me.",
+      "Heads up, can {player} explain where they were?",
+      "Heads up, i have doubts about {player}.",
+      "Heads up, {player} looks questionable to me."
+    ],
+    "defend": [
+      "Heads up, i was focused on my own work.",
+      "Heads up, i did not do this.",
+      "Heads up, i have nothing to hide.",
+      "Heads up, that accusation misses the mark.",
+      "Heads up, i am trying to help the crew.",
+      "Heads up, i have been keeping busy."
+    ],
+    "agree": [
+      "Heads up, that fits my concerns about {player}.",
+      "Heads up, i agree we should question {player}.",
+      "Heads up, i am listening, and {player} worries me too.",
+      "Heads up, there may be something to that about {player}.",
+      "Heads up, i share the concern about {player}.",
+      "Heads up, i see your point about {player}."
+    ],
+    "doubt": [
+      "Heads up, do we actually have observations on {player}?",
+      "Heads up, let us be careful before blaming {player}.",
+      "Heads up, i need more than that to suspect {player}.",
+      "Heads up, that argument about {player} feels thin.",
+      "Heads up, could we be wrong about {player}?",
+      "Heads up, i am not convinced about {player}."
+    ],
+    "claimAlibi": [
+      "Heads up, i spent some time around {room}.",
+      "Heads up, my route took me by {room}.",
+      "Heads up, i was working around {room}.",
+      "Heads up, check the area near {room}; I was there.",
+      "Heads up, i remember passing through {room}.",
+      "Heads up, i was near {room} earlier."
+    ],
+    "skipVote": [
+      "Heads up, we should wait for better observations.",
+      "Heads up, i am skipping this call.",
+      "Heads up, no strong lead; skip.",
+      "Heads up, let us not rush a call.",
+      "Heads up, i cannot choose fairly yet.",
+      "Heads up, i would rather skip for now."
+    ],
+    "afterEjectionRight": [
+      "Heads up, our read was right.",
+      "Heads up, we caught the culprit.",
+      "Heads up, good work trusting the observations.",
+      "Heads up, we got it right.",
+      "Heads up, that decision paid off.",
+      "Heads up, that was the right call."
+    ],
+    "afterEjectionWrong": [
+      "Heads up, that was a mistake.",
+      "Heads up, we need better observations next time.",
+      "Heads up, an innocent was ejected.",
+      "Heads up, we rushed that decision.",
+      "Heads up, let us learn from that call.",
+      "Heads up, we got that wrong."
+    ],
+    "idleBanter": [
+      "Heads up, i am keeping an eye on {room}.",
+      "Heads up, stay safe out there.",
+      "Heads up, let us keep moving.",
+      "Heads up, i hope everyone is paying attention.",
+      "Heads up, we have work to do.",
+      "Heads up, anyone working on {task}?"
+    ]
+  }
+}

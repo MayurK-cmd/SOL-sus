@@ -656,7 +656,7 @@ Known areas that require explicit revalidation from the current repository inspe
 8. The OpenClaw agent's default personality directory may not match the actual repository layout.
 9. The deployment script contains machine-specific absolute paths.
 10. `SOLANA_LIVE_MODE` has different defaults in the example environment and integration code.
-11. Legacy EVM modules were removed during the Solana migration. Keep the codebase Solana-only so the wrong chain path cannot be used.
+11. Legacy Monad/EVM modules coexist with the Solana implementation. Isolate them and make it impossible to accidentally use the wrong chain path.
 12. The older networking code uses `asyncore` and `pickle`; do not expose unsafe deserialization to untrusted network clients.
 13. Event hashes should be deterministic. Wall-clock timestamps must not cause identical event sequences to produce different hashes.
 

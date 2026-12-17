@@ -1,0 +1,102 @@
+{
+  "id": "flint",
+  "name": "Flint",
+  "description": "Bold and assertive; takes risks and challenges others directly.",
+  "traits": {
+    "aggression": 0.85,
+    "taskFocus": 0.46,
+    "suspicion": 0.15,
+    "sociability": 0.58,
+    "bravery": 0.9,
+    "deceptionSkill": 0.69,
+    "talkativeness": 0.8,
+    "stubbornness": 0.81
+  },
+  "voice": [
+    "Sound blunt and impatient.",
+    "Use short conversational sentences.",
+    "Stick to the stated intent."
+  ],
+  "lines": {
+    "reportBody": [
+      "Look, we have a fallen player near {room}; stay sharp.",
+      "Look, i found someone down near {room}.",
+      "Look, there is a fallen player by {room}.",
+      "Look, everyone, a fallen player was found around {room}.",
+      "Look, bad news: someone is down near {room}.",
+      "Look, i spotted a fallen player in the {room} area."
+    ],
+    "accuse": [
+      "Look, i have doubts about {player}.",
+      "Look, {player} looks hard to read to me.",
+      "Look, i want to hear from {player}.",
+      "Look, my attention is on {player}.",
+      "Look, something about {player} bothers me.",
+      "Look, can {player} explain where they were?"
+    ],
+    "defend": [
+      "Look, i am trying to help the crew.",
+      "Look, i have been keeping busy.",
+      "Look, i was focused on my own work.",
+      "Look, i did not do this.",
+      "Look, i have nothing to hide.",
+      "Look, that accusation misses the mark."
+    ],
+    "agree": [
+      "Look, i share the concern about {player}.",
+      "Look, i see your point about {player}.",
+      "Look, that fits my concerns about {player}.",
+      "Look, i agree we should question {player}.",
+      "Look, i am listening, and {player} worries me too.",
+      "Look, there may be something to that about {player}."
+    ],
+    "doubt": [
+      "Look, could we be wrong about {player}?",
+      "Look, i am not convinced about {player}.",
+      "Look, do we actually have solid facts on {player}?",
+      "Look, let us be careful before blaming {player}.",
+      "Look, i need more than that to suspect {player}.",
+      "Look, that argument about {player} feels thin."
+    ],
+    "claimAlibi": [
+      "Look, i remember passing through {room}.",
+      "Look, i was near {room} earlier.",
+      "Look, i spent some time around {room}.",
+      "Look, my route took me by {room}.",
+      "Look, i was working around {room}.",
+      "Look, check the area near {room}; I was there."
+    ],
+    "skipVote": [
+      "Look, i cannot choose fairly yet.",
+      "Look, i would rather skip for now.",
+      "Look, we should wait for better solid facts.",
+      "Look, i am skipping this decision.",
+      "Look, no strong lead; skip.",
+      "Look, let us not rush a decision."
+    ],
+    "afterEjectionRight": [
+      "Look, that decision paid off.",
+      "Look, that was the right call.",
+      "Look, our read was right.",
+      "Look, we caught the culprit.",
+      "Look, good work trusting the solid facts.",
+      "Look, we got it right."
+    ],
+    "afterEjectionWrong": [
+      "Look, let us learn from that decision.",
+      "Look, we got that wrong.",
+      "Look, that was a mistake.",
+      "Look, we need better solid facts next time.",
+      "Look, an innocent was ejected.",
+      "Look, we rushed that decision."
+    ],
+    "idleBanter": [
+      "Look, we have work to do.",
+      "Look, anyone working on {task}?",
+      "Look, i am keeping an eye on {room}.",
+      "Look, stay safe out there.",
+      "Look, let us keep moving.",
+      "Look, i hope everyone is paying attention."
+    ]
+  }
+}

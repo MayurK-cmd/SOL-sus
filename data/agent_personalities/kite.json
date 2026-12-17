@@ -1,0 +1,102 @@
+{
+  "id": "kite",
+  "name": "Kite",
+  "description": "Kite is restless and quick.",
+  "traits": {
+    "aggression": 0.66,
+    "taskFocus": 0.34,
+    "suspicion": 0.77,
+    "sociability": 0.46,
+    "bravery": 0.15,
+    "deceptionSkill": 0.58,
+    "talkativeness": 0.27,
+    "stubbornness": 0.69
+  },
+  "voice": [
+    "Sound restless and quick.",
+    "Use short conversational sentences.",
+    "Stick to the stated intent."
+  ],
+  "lines": {
+    "reportBody": [
+      "Quick thought: i spotted a fallen player in the {room} area.",
+      "Quick thought: we have a fallen player near {room}; stay sharp.",
+      "Quick thought: i found someone down near {room}.",
+      "Quick thought: there is a fallen player by {room}.",
+      "Quick thought: everyone, a fallen player was found around {room}.",
+      "Quick thought: bad news: someone is down near {room}."
+    ],
+    "accuse": [
+      "Quick thought: can {player} explain where they were?",
+      "Quick thought: i have doubts about {player}.",
+      "Quick thought: {player} looks hard to read to me.",
+      "Quick thought: i want to hear from {player}.",
+      "Quick thought: my attention is on {player}.",
+      "Quick thought: something about {player} bothers me."
+    ],
+    "defend": [
+      "Quick thought: that accusation misses the mark.",
+      "Quick thought: i am trying to help the crew.",
+      "Quick thought: i have been keeping busy.",
+      "Quick thought: i was focused on my own work.",
+      "Quick thought: i did not do this.",
+      "Quick thought: i have nothing to hide."
+    ],
+    "agree": [
+      "Quick thought: there may be something to that about {player}.",
+      "Quick thought: i share the concern about {player}.",
+      "Quick thought: i see your point about {player}.",
+      "Quick thought: that fits my concerns about {player}.",
+      "Quick thought: i agree we should question {player}.",
+      "Quick thought: i am listening, and {player} worries me too."
+    ],
+    "doubt": [
+      "Quick thought: that argument about {player} feels thin.",
+      "Quick thought: could we be wrong about {player}?",
+      "Quick thought: i am not convinced about {player}.",
+      "Quick thought: do we actually have solid facts on {player}?",
+      "Quick thought: let us be careful before blaming {player}.",
+      "Quick thought: i need more than that to suspect {player}."
+    ],
+    "claimAlibi": [
+      "Quick thought: check the area near {room}; I was there.",
+      "Quick thought: i remember passing through {room}.",
+      "Quick thought: i was near {room} earlier.",
+      "Quick thought: i spent some time around {room}.",
+      "Quick thought: my route took me by {room}.",
+      "Quick thought: i was working around {room}."
+    ],
+    "skipVote": [
+      "Quick thought: let us not rush a decision.",
+      "Quick thought: i cannot choose fairly yet.",
+      "Quick thought: i would rather skip for now.",
+      "Quick thought: we should wait for better solid facts.",
+      "Quick thought: i am skipping this decision.",
+      "Quick thought: no strong lead; skip."
+    ],
+    "afterEjectionRight": [
+      "Quick thought: we got it right.",
+      "Quick thought: that decision paid off.",
+      "Quick thought: that was the right call.",
+      "Quick thought: our read was right.",
+      "Quick thought: we caught the culprit.",
+      "Quick thought: good work trusting the solid facts."
+    ],
+    "afterEjectionWrong": [
+      "Quick thought: we rushed that decision.",
+      "Quick thought: let us learn from that decision.",
+      "Quick thought: we got that wrong.",
+      "Quick thought: that was a mistake.",
+      "Quick thought: we need better solid facts next time.",
+      "Quick thought: an innocent was ejected."
+    ],
+    "idleBanter": [
+      "Quick thought: i hope everyone is paying attention.",
+      "Quick thought: we have work to do.",
+      "Quick thought: anyone working on {task}?",
+      "Quick thought: i am keeping an eye on {room}.",
+      "Quick thought: stay safe out there.",
+      "Quick thought: let us keep moving."
+    ]
+  }
+}

@@ -9,7 +9,7 @@
 import { WebSocketServer } from "ws";
 
 const PORT = Number(process.env.PORT ?? process.env.MP_PORT ?? 3001);
-const MAX_PLAYERS = 8;
+const MAX_PLAYERS = 10;
 const wss = new WebSocketServer({ port: PORT });
 
 /** room code -> { host: ws, peers: Map<id, ws>, started: boolean } */
@@ -43,7 +43,8 @@ wss.on("connection", (ws) => {
         ws.room = c;
         ws.name = String(m.name ?? "host").slice(0, 16);
         ws.isHost = true;
-        rooms.set(c, { host: ws, peers: new Map([[ws.id, ws]]), started: false });
+        const maxPlayers = Number.isInteger(m.maxPlayers) && m.maxPlayers >= 1 && m.maxPlayers <= MAX_PLAYERS ? m.maxPlayers : MAX_PLAYERS;
+        rooms.set(c, { host: ws, peers: new Map([[ws.id, ws]]), started: false, maxPlayers });
         send(ws, { t: "created", room: c, id: ws.id });
         broadcastLobby(rooms.get(c));
         break;
@@ -52,7 +53,7 @@ wss.on("connection", (ws) => {
         const r = rooms.get(String(m.room ?? "").toUpperCase());
         if (!r) return send(ws, { t: "error", error: "Room not found" });
         if (r.started) return send(ws, { t: "error", error: "Match already started" });
-        if (r.peers.size >= MAX_PLAYERS) return send(ws, { t: "error", error: "Room is full" });
+        if (r.peers.size >= r.maxPlayers) return send(ws, { t: "error", error: "Room is full" });
         ws.room = String(m.room).toUpperCase();
         ws.name = String(m.name ?? "guest").slice(0, 16);
         ws.isHost = false;
@@ -105,7 +106,7 @@ wss.on("connection", (ws) => {
 
 function broadcastLobby(r) {
   const players = [...r.peers.values()].map((p) => ({ id: p.id, name: p.name, host: !!p.isHost }));
-  for (const p of r.peers.values()) send(p, { t: "lobby", players });
+  for (const p of r.peers.values()) send(p, { t: "lobby", players, maxPlayers: r.maxPlayers });
 }
 
 // drop dead connections

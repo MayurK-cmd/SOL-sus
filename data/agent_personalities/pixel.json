@@ -1,0 +1,102 @@
+{
+  "id": "pixel",
+  "name": "Pixel",
+  "description": "Pixel is witty and concise.",
+  "traits": {
+    "aggression": 0.54,
+    "taskFocus": 0.23,
+    "suspicion": 0.66,
+    "sociability": 0.34,
+    "bravery": 0.77,
+    "deceptionSkill": 0.46,
+    "talkativeness": 0.15,
+    "stubbornness": 0.58
+  },
+  "voice": [
+    "Sound witty and concise.",
+    "Use short conversational sentences.",
+    "Stick to the stated intent."
+  ],
+  "lines": {
+    "reportBody": [
+      "Funny thing: bad news: someone is down near {room}.",
+      "Funny thing: i spotted a fallen player in the {room} area.",
+      "Funny thing: we have a fallen player near {room}; stay sharp.",
+      "Funny thing: i found someone down near {room}.",
+      "Funny thing: there is a fallen player by {room}.",
+      "Funny thing: everyone, a fallen player was found around {room}."
+    ],
+    "accuse": [
+      "Funny thing: something about {player} bothers me.",
+      "Funny thing: can {player} explain where they were?",
+      "Funny thing: i have doubts about {player}.",
+      "Funny thing: {player} looks hard to read to me.",
+      "Funny thing: i want to hear from {player}.",
+      "Funny thing: my attention is on {player}."
+    ],
+    "defend": [
+      "Funny thing: i have nothing to hide.",
+      "Funny thing: that accusation misses the mark.",
+      "Funny thing: i am trying to help the crew.",
+      "Funny thing: i have been keeping busy.",
+      "Funny thing: i was focused on my own work.",
+      "Funny thing: i did not do this."
+    ],
+    "agree": [
+      "Funny thing: i am listening, and {player} worries me too.",
+      "Funny thing: there may be something to that about {player}.",
+      "Funny thing: i share the concern about {player}.",
+      "Funny thing: i see your point about {player}.",
+      "Funny thing: that fits my concerns about {player}.",
+      "Funny thing: i agree we should question {player}."
+    ],
+    "doubt": [
+      "Funny thing: i need more than that to suspect {player}.",
+      "Funny thing: that argument about {player} feels thin.",
+      "Funny thing: could we be wrong about {player}?",
+      "Funny thing: i am not convinced about {player}.",
+      "Funny thing: do we actually have solid facts on {player}?",
+      "Funny thing: let us be careful before blaming {player}."
+    ],
+    "claimAlibi": [
+      "Funny thing: i was working around {room}.",
+      "Funny thing: check the area near {room}; I was there.",
+      "Funny thing: i remember passing through {room}.",
+      "Funny thing: i was near {room} earlier.",
+      "Funny thing: i spent some time around {room}.",
+      "Funny thing: my route took me by {room}."
+    ],
+    "skipVote": [
+      "Funny thing: no strong lead; skip.",
+      "Funny thing: let us not rush a decision.",
+      "Funny thing: i cannot choose fairly yet.",
+      "Funny thing: i would rather skip for now.",
+      "Funny thing: we should wait for better solid facts.",
+      "Funny thing: i am skipping this decision."
+    ],
+    "afterEjectionRight": [
+      "Funny thing: good work trusting the solid facts.",
+      "Funny thing: we got it right.",
+      "Funny thing: that decision paid off.",
+      "Funny thing: that was the right call.",
+      "Funny thing: our read was right.",
+      "Funny thing: we caught the culprit."
+    ],
+    "afterEjectionWrong": [
+      "Funny thing: an innocent was ejected.",
+      "Funny thing: we rushed that decision.",
+      "Funny thing: let us learn from that decision.",
+      "Funny thing: we got that wrong.",
+      "Funny thing: that was a mistake.",
+      "Funny thing: we need better solid facts next time."
+    ],
+    "idleBanter": [
+      "Funny thing: let us keep moving.",
+      "Funny thing: i hope everyone is paying attention.",
+      "Funny thing: we have work to do.",
+      "Funny thing: anyone working on {task}?",
+      "Funny thing: i am keeping an eye on {room}.",
+      "Funny thing: stay safe out there."
+    ]
+  }
+}

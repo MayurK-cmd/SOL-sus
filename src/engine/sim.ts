@@ -8,7 +8,9 @@ import {
 } from "./constants";
 import { Action, AgentController, Observation, Role, SimpleAgent } from "./agents";
 import { Rng, choice, mulberry32, shuffle } from "./rng";
-import { LIGHTS_FIX, NO_OF_MISSIONS, REACTOR_FIX } from "./tasks";
+import { assignPersonalities } from "./personalities";
+import { StrategicAgents } from "./strategy";
+import { LIGHTS_FIX, NO_OF_MISSIONS, REACTOR_FIX, TASKS } from "./tasks";
 
 export const SABOTAGE_COOLDOWN = 900; // 15 s
 export const REACTOR_TICKS = 1200; // 20 s until meltdown
@@ -62,6 +64,7 @@ export interface HumanInput {
 
 export interface SimOptions {
   seed?: number;
+  strategicTasks?: boolean;
   /** Colour the player controls; omit for spectator-only (autonomous) mode. */
   human?: Colour | null;
   /** Online matches: every colour controlled by a person (the host's `human` is included). */
@@ -100,6 +103,8 @@ export class Sim {
   readonly human: Colour | null;
   /** All human-controlled colours (one in freeplay, several online). */
   readonly humans = new Set<Colour>();
+  private castSeed: number;
+  private strategy: StrategicAgents | null = null;
   private forcedImposter: Colour | null = null;
   readonly onEvent?: (e: SimEvent) => void;
 
@@ -139,6 +144,8 @@ export class Sim {
   sabotageCd = 0;
   hidden = new Set<Colour>(); // imposters currently inside a vent
   tasksDone = 0;
+  /** AI task participation is enabled for the strategic agent mode. */
+  strategicTasks = false;
   private ventCd = 0;
   private aiFixTimer = 0;
   private aiReactorFix = true; // will the AI crew rescue this meltdown?
@@ -147,17 +154,10 @@ export class Sim {
   llm: ((c: Colour, obs: Observation) => Action | "wait" | null) | null = null;
   private agentAction(c: Colour): Action {
     const obs = this.observation(c);
-    if (this.llm && obs.meeting_active) {
-      const r = this.llm(c, obs);
-      if (r === "wait") return { type: "NONE" };
-      if (r) {
-        const ag = this.agents.get(c);
-        if (ag instanceof SimpleAgent) {
-          if (r.type === "SPEAK") ag.hasSpoken = true;
-          if (r.type === "VOTE") ag.hasVoted = true;
-        }
-        return r;
-      }
+    if (!obs.meeting_active && this.strategicTasks) {
+      this.strategy ??= new StrategicAgents(this);
+      const strategic = this.role(c) === "CREW" ? this.strategy.decide(c) : this.strategy.decideImposter(c);
+      if (strategic) return strategic;
     }
     return this.agents.get(c)!.getAction(obs);
   }
@@ -174,7 +174,9 @@ export class Sim {
 
   constructor(map: MapData, opts: SimOptions = {}) {
     this.map = map;
-    this.rng = mulberry32(opts.seed ?? (Math.random() * 2 ** 32) >>> 0);
+    this.strategicTasks = opts.strategicTasks ?? true;
+    this.castSeed = opts.seed ?? ((Math.random() * 2 ** 32) >>> 0);
+    this.rng = mulberry32(this.castSeed);
     this.human = opts.human ?? null;
     if (opts.human) this.humans.add(opts.human);
     for (const h of opts.humans ?? []) this.humans.add(h);
@@ -209,9 +211,10 @@ export class Sim {
     const pick = choice(r, this.allColours);
     this.imposter = this.forcedImposter && this.allColours.includes(this.forcedImposter) ? this.forcedImposter : pick;
 
-    for (const c of this.allColours) {
+    const cast = assignPersonalities(mulberry32(this.castSeed ^ 0x7198f));
+    for (const [index, c] of this.allColours.entries()) {
       const role: Role = c === this.imposter ? "IMPOSTER" : "CREW";
-      this.agents.set(c, new SimpleAgent(c, role, r));
+      this.agents.set(c, new SimpleAgent(c, role, r, cast[index]));
     }
 
     if (this.preGameTicks > 0) this.phase = "pregame";
@@ -392,6 +395,12 @@ export class Sim {
     if (this.hidden.has(killerC) || this.hidden.has(victimC)) return false;
     if (killerC === victimC) return false;
     if (this.dist(killer, victim) > KILL_RANGE) return false;
+    for (const witness of this.aliveColours()) {
+      if (witness === killerC || witness === victimC || this.hidden.has(witness)) continue;
+      if (this.dist(this.ent(witness), victim) <= 200 && this.dist(this.ent(witness), killer) <= 200) {
+        const agent = this.agents.get(witness); if (agent instanceof SimpleAgent) agent.witness(killerC, "vent");
+      }
+    }
     victim.alive = false;
     victim.vx = victim.vy = 0;
     victim.moving = false;
@@ -412,6 +421,14 @@ export class Sim {
     this.dialogueMessages = [];
     this.spoken = new Set();
     this.agents.forEach((a) => a.resetVote());
+    // Decide public intents before any optional dialogue rewrite is requested.
+    for (const c of this.dialogueOrder) {
+      const agent = this.agents.get(c);
+      if (!this.humans.has(c) && agent instanceof SimpleAgent) {
+        if (c === trigger && this.deadBodies.length) agent.markSituation("reportBody");
+        agent.prepareIntent(this.observation(c));
+      }
+    }
     this.hidden.clear();
     this.allColours.forEach((c) => {
       const e = this.ent(c);
@@ -456,14 +473,22 @@ export class Sim {
       e.alive = false;
       e.vx = e.vy = 0;
       const imp = this.role(ejected) === "IMPOSTER";
+      for (const [c, agent] of this.agents) if (c !== ejected && agent instanceof SimpleAgent) agent.markSituation(imp ? "afterEjectionRight" : "afterEjectionWrong");
       this.log("eject", `${ejected} was ejected! ${imp ? "They were the Imposter!" : "They were NOT the Imposter."}`, {
         ejected, wasImposter: imp,
       });
+      const observer = this.aliveColours().find(c => !this.humans.has(c) && this.agents.get(c) instanceof SimpleAgent);
+      if (observer) {
+        const agent = this.agents.get(observer) as SimpleAgent;
+        const message = agent.speakSituation(imp ? "afterEjectionRight" : "afterEjectionWrong");
+        this.log("speak", `[${observer}]: ${message}`, { agent: observer, message });
+      }
     } else {
       this.phase = "playing";
       this.log("info", "No one was ejected (tie or skip).");
     }
 
+    this.agents.forEach((agent) => { if (agent instanceof SimpleAgent) agent.endMeeting(); });
     this.deadBodies = [];
     this.aliveColours().forEach((c, i) => {
       const [sx, sy] = this.map.playerSpawns[i % this.map.playerSpawns.length];
@@ -483,6 +508,10 @@ export class Sim {
       const e = this.ent(c);
       for (const b of this.deadBodies) {
         if (Math.hypot(e.x - b.x, e.y - b.y) <= BODY_DETECT_RANGE) {
+          const agent = this.agents.get(c);
+          if (agent instanceof SimpleAgent) for (const other of this.aliveColours()) {
+            if (other !== c && !this.hidden.has(other) && this.dist(e, this.ent(other)) <= BODY_DETECT_RANGE && Math.hypot(this.ent(other).x-b.x, this.ent(other).y-b.y) <= BODY_DETECT_RANGE) agent.witness(other, "body");
+          }
           this.startMeeting(c);
           return;
         }
@@ -490,10 +519,17 @@ export class Sim {
     }
   }
 
-  private checkWin(): boolean {
+  get taskGoal(): number {
     const humanCrew = [...this.humans].filter((h) => this.role(h) === "CREW").length;
-    if (this.freeplay && humanCrew > 0 && this.tasksDone >= NO_OF_MISSIONS * humanCrew) {
-      return this.finish("CREW", "CREW WINS — all tasks completed!");
+    const crewCount = this.allColours.filter((c) => this.role(c) === "CREW").length;
+    // Shared progress lets active crew compensate for a disconnected or idle player.
+    // The larger human-game target and slower AI tasks leave time for player interaction.
+    return this.strategicTasks ? (this.freeplay ? 3 : 2) * crewCount : NO_OF_MISSIONS * humanCrew;
+  }
+
+  private checkWin(): boolean {
+    if (this.taskGoal > 0 && this.tasksDone >= this.taskGoal) {
+      return this.finish("CREW", "CREW WINS ? task goal reached!");
     }
     const alive = this.aliveColours();
     const crew = alive.filter((c) => this.role(c) === "CREW");
@@ -557,6 +593,11 @@ export class Sim {
           const act = this.agentAction(c);
           if (act.type === "SPEAK") {
             this.dialogueMessages.push({ colour: c, text: act.data });
+            const speaker = this.agents.get(c);
+            if (speaker instanceof SimpleAgent && speaker.intent) for (const listener of this.aliveColours()) {
+              if (listener === c || this.humans.has(listener)) continue;
+              const agent = this.agents.get(listener); if (agent instanceof SimpleAgent) agent.hear(speaker.intent);
+            }
             this.spoken.add(c);
             this.log("speak", `[${c}]: ${act.data}`, { agent: c, message: act.data });
             break; // one speaker per tick
@@ -668,6 +709,10 @@ export class Sim {
       this.hidden.add(c);
     } else return false;
     this.ventCd = 30;
+    for (const witness of this.aliveColours()) {
+      if (witness === c || this.hidden.has(witness)) continue;
+      if (this.dist(this.ent(witness), this.ent(c)) <= 200) { const agent = this.agents.get(witness); if (agent instanceof SimpleAgent) agent.witness(c, "vent"); }
+    }
     this.log("vent", `${c} ${this.hidden.has(c) ? "entered" : "left"} a vent`);
     return true;
   }
@@ -710,14 +755,18 @@ export class Sim {
     return { kind: "none", label: "" };
   }
 
-  taskCompleted(id: string) {
+  taskCompleted(id: string, who: Colour | null = this.human) {
     // Imposters have fake tasks: doing one must not count towards the crew's task win.
-    if (this.human && this.role(this.human) === "IMPOSTER") {
+    if (who && this.role(who) === "IMPOSTER") {
       this.log("task", `Fake task done: ${id} (imposter)`, { id, fake: true });
       return;
     }
+    if (who) for (const witness of this.aliveColours()) {
+      if (witness === who || this.hidden.has(witness)) continue;
+      if (this.dist(this.ent(witness), this.ent(who)) <= 200) { const agent = this.agents.get(witness); if (agent instanceof SimpleAgent) agent.witness(who, "task"); }
+    }
     this.tasksDone++;
-    this.log("task", `Task complete: ${id} (${this.tasksDone}/${NO_OF_MISSIONS})`, { id });
+    this.log("task", `Task complete: ${id} (${this.tasksDone}/${this.taskGoal})`, { id });
     if (this.phase === "playing") this.checkWin();
   }
 
@@ -775,7 +824,7 @@ export class Sim {
     this.ticksSinceMeeting++;
 
     for (const c of this.aliveColours()) {
-      const act = this.isHuman(c) ? this.humanAction(c) : this.agents.get(c)!.getAction(this.observation(c));
+      const act = this.isHuman(c) ? this.humanAction(c) : this.agentAction(c);
       if (act.type === "MOVE") this.applyMove(c, act.data);
       else if (act.type === "KILL") {
         if (!this.tryKill(c, act.data)) this.applyMove(c, choice(this.rng, DIRECTIONS));
@@ -787,6 +836,15 @@ export class Sim {
     }
 
     this.stepPhysics();
+    if (this.tick % 120 === 0) for (const c of this.aliveColours()) {
+      if (this.humans.has(c)) continue;
+      const agent = this.agents.get(c); if (!(agent instanceof SimpleAgent)) continue;
+      const e = this.ent(c);
+      const closest = TASKS.reduce((a,b) => Math.hypot(e.x-a.pos[0],e.y-a.pos[1]) < Math.hypot(e.x-b.pos[0],e.y-b.pos[1]) ? a : b);
+      const room = Math.hypot(e.x-closest.pos[0],e.y-closest.pos[1]) < 250 ? closest.title : "the ship";
+      const visible = this.aliveColours().filter(o => o !== c && !this.hidden.has(o) && this.dist(e,this.ent(o)) < 200);
+      agent.observeRoom(room, visible, this.tick);
+    }
     this.checkBodyDetection();
 
     if (this.ticksSinceMeeting >= AUTO_MEETING_INTERVAL && this.phase === "playing" && this.meetingCooldown <= 0 && !this.reactorCritical) {

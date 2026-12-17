@@ -1,0 +1,102 @@
+{
+  "id": "aster",
+  "name": "Aster",
+  "description": "Balanced and open-minded; mixes observation with intuition.",
+  "traits": {
+    "aggression": 0.15,
+    "taskFocus": 0.58,
+    "suspicion": 0.5,
+    "sociability": 0.6,
+    "bravery": 0.38,
+    "deceptionSkill": 0.81,
+    "talkativeness": 0.5,
+    "stubbornness": 0.45
+  },
+  "voice": [
+    "Sound calm and careful.",
+    "Use short conversational sentences.",
+    "Stick to the stated intent."
+  ],
+  "lines": {
+    "reportBody": [
+      "Carefully now, i found someone down near {room}.",
+      "Carefully now, there is a fallen player by {room}.",
+      "Carefully now, everyone, a fallen player was found around {room}.",
+      "Carefully now, bad news: someone is down near {room}.",
+      "Carefully now, i spotted a fallen player in the {room} area.",
+      "Carefully now, we have a fallen player near {room}; stay sharp."
+    ],
+    "accuse": [
+      "Carefully now, {player} looks hard to read to me.",
+      "Carefully now, i want to hear from {player}.",
+      "Carefully now, my attention is on {player}.",
+      "Carefully now, something about {player} bothers me.",
+      "Carefully now, can {player} explain where they were?",
+      "Carefully now, i have doubts about {player}."
+    ],
+    "defend": [
+      "Carefully now, i have been keeping busy.",
+      "Carefully now, i was focused on my own work.",
+      "Carefully now, i did not do this.",
+      "Carefully now, i have nothing to hide.",
+      "Carefully now, that accusation misses the mark.",
+      "Carefully now, i am trying to help the crew."
+    ],
+    "agree": [
+      "Carefully now, i see your point about {player}.",
+      "Carefully now, that fits my concerns about {player}.",
+      "Carefully now, i agree we should question {player}.",
+      "Carefully now, i am listening, and {player} worries me too.",
+      "Carefully now, there may be something to that about {player}.",
+      "Carefully now, i share the concern about {player}."
+    ],
+    "doubt": [
+      "Carefully now, i am not convinced about {player}.",
+      "Carefully now, do we actually have solid facts on {player}?",
+      "Carefully now, let us be careful before blaming {player}.",
+      "Carefully now, i need more than that to suspect {player}.",
+      "Carefully now, that argument about {player} feels thin.",
+      "Carefully now, could we be wrong about {player}?"
+    ],
+    "claimAlibi": [
+      "Carefully now, i was near {room} earlier.",
+      "Carefully now, i spent some time around {room}.",
+      "Carefully now, my route took me by {room}.",
+      "Carefully now, i was working around {room}.",
+      "Carefully now, check the area near {room}; I was there.",
+      "Carefully now, i remember passing through {room}."
+    ],
+    "skipVote": [
+      "Carefully now, i would rather skip for now.",
+      "Carefully now, we should wait for better solid facts.",
+      "Carefully now, i am skipping this decision.",
+      "Carefully now, no strong lead; skip.",
+      "Carefully now, let us not rush a decision.",
+      "Carefully now, i cannot choose fairly yet."
+    ],
+    "afterEjectionRight": [
+      "Carefully now, that was the right call.",
+      "Carefully now, our read was right.",
+      "Carefully now, we caught the culprit.",
+      "Carefully now, good work trusting the solid facts.",
+      "Carefully now, we got it right.",
+      "Carefully now, that decision paid off."
+    ],
+    "afterEjectionWrong": [
+      "Carefully now, we got that wrong.",
+      "Carefully now, that was a mistake.",
+      "Carefully now, we need better solid facts next time.",
+      "Carefully now, an innocent was ejected.",
+      "Carefully now, we rushed that decision.",
+      "Carefully now, let us learn from that decision."
+    ],
+    "idleBanter": [
+      "Carefully now, anyone working on {task}?",
+      "Carefully now, i am keeping an eye on {room}.",
+      "Carefully now, stay safe out there.",
+      "Carefully now, let us keep moving.",
+      "Carefully now, i hope everyone is paying attention.",
+      "Carefully now, we have work to do."
+    ]
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "id": "nova",
+  "name": "Nova",
+  "description": "Nova is energetic and dramatic.",
+  "traits": {
+    "aggression": 0.73,
+    "taskFocus": 0.42,
+    "suspicion": 0.85,
+    "sociability": 0.54,
+    "bravery": 0.23,
+    "deceptionSkill": 0.66,
+    "talkativeness": 0.34,
+    "stubbornness": 0.77
+  },
+  "voice": [
+    "Sound energetic and dramatic.",
+    "Use short conversational sentences.",
+    "Stick to the stated intent."
+  ],
+  "lines": {
+    "reportBody": [
+      "Hold on, there is a person down by {room}.",
+      "Hold on, everyone, a person down was found around {room}.",
+      "Hold on, bad news: someone is down near {room}.",
+      "Hold on, i spotted a person down in the {room} area.",
+      "Hold on, we have a person down near {room}; stay sharp.",
+      "Hold on, i found someone down near {room}."
+    ],
+    "accuse": [
+      "Hold on, i want to hear from {player}.",
+      "Hold on, my attention is on {player}.",
+      "Hold on, something about {player} bothers me.",
+      "Hold on, can {player} explain where they were?",
+      "Hold on, i have doubts about {player}.",
+      "Hold on, {player} looks unsettling to me."
+    ],
+    "defend": [
+      "Hold on, i was focused on my own work.",
+      "Hold on, i did not do this.",
+      "Hold on, i have nothing to hide.",
+      "Hold on, that accusation misses the mark.",
+      "Hold on, i am trying to help the crew.",
+      "Hold on, i have been keeping busy."
+    ],
+    "agree": [
+      "Hold on, that fits my concerns about {player}.",
+      "Hold on, i agree we should question {player}.",
+      "Hold on, i am listening, and {player} worries me too.",
+      "Hold on, there may be something to that about {player}.",
+      "Hold on, i share the concern about {player}.",
+      "Hold on, i see your point about {player}."
+    ],
+    "doubt": [
+      "Hold on, do we actually have clues on {player}?",
+      "Hold on, let us be careful before blaming {player}.",
+      "Hold on, i need more than that to suspect {player}.",
+      "Hold on, that argument about {player} feels thin.",
+      "Hold on, could we be wrong about {player}?",
+      "Hold on, i am not convinced about {player}."
+    ],
+    "claimAlibi": [
+      "Hold on, i spent some time around {room}.",
+      "Hold on, my route took me by {room}.",
+      "Hold on, i was working around {room}.",
+      "Hold on, check the area near {room}; I was there.",
+      "Hold on, i remember passing through {room}.",
+      "Hold on, i was near {room} earlier."
+    ],
+    "skipVote": [
+      "Hold on, we should wait for better clues.",
+      "Hold on, i am skipping this verdict.",
+      "Hold on, no strong lead; skip.",
+      "Hold on, let us not rush a verdict.",
+      "Hold on, i cannot choose fairly yet.",
+      "Hold on, i would rather skip for now."
+    ],
+    "afterEjectionRight": [
+      "Hold on, our read was right.",
+      "Hold on, we caught the culprit.",
+      "Hold on, good work trusting the clues.",
+      "Hold on, we got it right.",
+      "Hold on, that decision paid off.",
+      "Hold on, that was the right call."
+    ],
+    "afterEjectionWrong": [
+      "Hold on, that was a mistake.",
+      "Hold on, we need better clues next time.",
+      "Hold on, an innocent was ejected.",
+      "Hold on, we rushed that decision.",
+      "Hold on, let us learn from that verdict.",
+      "Hold on, we got that wrong."
+    ],
+    "idleBanter": [
+      "Hold on, i am keeping an eye on {room}.",
+      "Hold on, stay safe out there.",
+      "Hold on, let us keep moving.",
+      "Hold on, i hope everyone is paying attention.",
+      "Hold on, we have work to do.",
+      "Hold on, anyone working on {task}?"
+    ]
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "id": "echo",
+  "name": "Echo",
+  "description": "Echo is curious and questioning.",
+  "traits": {
+    "aggression": 0.5,
+    "taskFocus": 0.19,
+    "suspicion": 0.62,
+    "sociability": 0.31,
+    "bravery": 0.73,
+    "deceptionSkill": 0.42,
+    "talkativeness": 0.85,
+    "stubbornness": 0.54
+  },
+  "voice": [
+    "Sound curious and questioning.",
+    "Use short conversational sentences.",
+    "Stick to the stated intent."
+  ],
+  "lines": {
+    "reportBody": [
+      "A question: i spotted a loss in the {room} area.",
+      "A question: we have a loss near {room}; stay sharp.",
+      "A question: i found someone down near {room}.",
+      "A question: there is a loss by {room}.",
+      "A question: everyone, a loss was found around {room}.",
+      "A question: bad news: someone is down near {room}."
+    ],
+    "accuse": [
+      "A question: can {player} explain where they were?",
+      "A question: i have doubts about {player}.",
+      "A question: {player} looks questionable to me.",
+      "A question: i want to hear from {player}.",
+      "A question: my attention is on {player}.",
+      "A question: something about {player} bothers me."
+    ],
+    "defend": [
+      "A question: that accusation misses the mark.",
+      "A question: i am trying to help the crew.",
+      "A question: i have been keeping busy.",
+      "A question: i was focused on my own work.",
+      "A question: i did not do this.",
+      "A question: i have nothing to hide."
+    ],
+    "agree": [
+      "A question: there may be something to that about {player}.",
+      "A question: i share the concern about {player}.",
+      "A question: i see your point about {player}.",
+      "A question: that fits my concerns about {player}.",
+      "A question: i agree we should question {player}.",
+      "A question: i am listening, and {player} worries me too."
+    ],
+    "doubt": [
+      "A question: that argument about {player} feels thin.",
+      "A question: could we be wrong about {player}?",
+      "A question: i am not convinced about {player}.",
+      "A question: do we actually have observations on {player}?",
+      "A question: let us be careful before blaming {player}.",
+      "A question: i need more than that to suspect {player}."
+    ],
+    "claimAlibi": [
+      "A question: check the area near {room}; I was there.",
+      "A question: i remember passing through {room}.",
+      "A question: i was near {room} earlier.",
+      "A question: i spent some time around {room}.",
+      "A question: my route took me by {room}.",
+      "A question: i was working around {room}."
+    ],
+    "skipVote": [
+      "A question: let us not rush a call.",
+      "A question: i cannot choose fairly yet.",
+      "A question: i would rather skip for now.",
+      "A question: we should wait for better observations.",
+      "A question: i am skipping this call.",
+      "A question: no strong lead; skip."
+    ],
+    "afterEjectionRight": [
+      "A question: we got it right.",
+      "A question: that decision paid off.",
+      "A question: that was the right call.",
+      "A question: our read was right.",
+      "A question: we caught the culprit.",
+      "A question: good work trusting the observations."
+    ],
+    "afterEjectionWrong": [
+      "A question: we rushed that decision.",
+      "A question: let us learn from that call.",
+      "A question: we got that wrong.",
+      "A question: that was a mistake.",
+      "A question: we need better observations next time.",
+      "A question: an innocent was ejected."
+    ],
+    "idleBanter": [
+      "A question: i hope everyone is paying attention.",
+      "A question: we have work to do.",
+      "A question: anyone working on {task}?",
+      "A question: i am keeping an eye on {room}.",
+      "A question: stay safe out there.",
+      "A question: let us keep moving."
+    ]
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "id": "dove",
+  "name": "Dove",
+  "description": "Cautious and friendly; prefers company and listens before speaking.",
+  "traits": {
+    "aggression": 0.2,
+    "taskFocus": 0.66,
+    "suspicion": 0.34,
+    "sociability": 0.85,
+    "bravery": 0.25,
+    "deceptionSkill": 0.15,
+    "talkativeness": 0.58,
+    "stubbornness": 0.27
+  },
+  "voice": [
+    "Sound gentle and reassuring.",
+    "Use short conversational sentences.",
+    "Stick to the stated intent."
+  ],
+  "lines": {
+    "reportBody": [
+      "Please, bad news: someone is down near {room}.",
+      "Please, i spotted a person down in the {room} area.",
+      "Please, we have a person down near {room}; stay sharp.",
+      "Please, i found someone down near {room}.",
+      "Please, there is a person down by {room}.",
+      "Please, everyone, a person down was found around {room}."
+    ],
+    "accuse": [
+      "Please, something about {player} bothers me.",
+      "Please, can {player} explain where they were?",
+      "Please, i have doubts about {player}.",
+      "Please, {player} looks unsettling to me.",
+      "Please, i want to hear from {player}.",
+      "Please, my attention is on {player}."
+    ],
+    "defend": [
+      "Please, i have nothing to hide.",
+      "Please, that accusation misses the mark.",
+      "Please, i am trying to help the crew.",
+      "Please, i have been keeping busy.",
+      "Please, i was focused on my own work.",
+      "Please, i did not do this."
+    ],
+    "agree": [
+      "Please, i am listening, and {player} worries me too.",
+      "Please, there may be something to that about {player}.",
+      "Please, i share the concern about {player}.",
+      "Please, i see your point about {player}.",
+      "Please, that fits my concerns about {player}.",
+      "Please, i agree we should question {player}."
+    ],
+    "doubt": [
+      "Please, i need more than that to suspect {player}.",
+      "Please, that argument about {player} feels thin.",
+      "Please, could we be wrong about {player}?",
+      "Please, i am not convinced about {player}.",
+      "Please, do we actually have clues on {player}?",
+      "Please, let us be careful before blaming {player}."
+    ],
+    "claimAlibi": [
+      "Please, i was working around {room}.",
+      "Please, check the area near {room}; I was there.",
+      "Please, i remember passing through {room}.",
+      "Please, i was near {room} earlier.",
+      "Please, i spent some time around {room}.",
+      "Please, my route took me by {room}."
+    ],
+    "skipVote": [
+      "Please, no strong lead; skip.",
+      "Please, let us not rush a verdict.",
+      "Please, i cannot choose fairly yet.",
+      "Please, i would rather skip for now.",
+      "Please, we should wait for better clues.",
+      "Please, i am skipping this verdict."
+    ],
+    "afterEjectionRight": [
+      "Please, good work trusting the clues.",
+      "Please, we got it right.",
+      "Please, that decision paid off.",
+      "Please, that was the right call.",
+      "Please, our read was right.",
+      "Please, we caught the culprit."
+    ],
+    "afterEjectionWrong": [
+      "Please, an innocent was ejected.",
+      "Please, we rushed that decision.",
+      "Please, let us learn from that verdict.",
+      "Please, we got that wrong.",
+      "Please, that was a mistake.",
+      "Please, we need better clues next time."
+    ],
+    "idleBanter": [
+      "Please, let us keep moving.",
+      "Please, i hope everyone is paying attention.",
+      "Please, we have work to do.",
+      "Please, anyone working on {task}?",
+      "Please, i am keeping an eye on {room}.",
+      "Please, stay safe out there."
+    ]
+  }
+}

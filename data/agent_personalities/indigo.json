@@ -1,0 +1,102 @@
+{
+  "id": "indigo",
+  "name": "Indigo",
+  "description": "Indigo is quiet and observant.",
+  "traits": {
+    "aggression": 0.85,
+    "taskFocus": 0.54,
+    "suspicion": 0.23,
+    "sociability": 0.66,
+    "bravery": 0.34,
+    "deceptionSkill": 0.77,
+    "talkativeness": 0.46,
+    "stubbornness": 0.15
+  },
+  "voice": [
+    "Sound quiet and observant.",
+    "Use short conversational sentences.",
+    "Stick to the stated intent."
+  ],
+  "lines": {
+    "reportBody": [
+      "Quietly, everyone, a person down was found around {room}.",
+      "Quietly, bad news: someone is down near {room}.",
+      "Quietly, i spotted a person down in the {room} area.",
+      "Quietly, we have a person down near {room}; stay sharp.",
+      "Quietly, i found someone down near {room}.",
+      "Quietly, there is a person down by {room}."
+    ],
+    "accuse": [
+      "Quietly, my attention is on {player}.",
+      "Quietly, something about {player} bothers me.",
+      "Quietly, can {player} explain where they were?",
+      "Quietly, i have doubts about {player}.",
+      "Quietly, {player} looks unsettling to me.",
+      "Quietly, i want to hear from {player}."
+    ],
+    "defend": [
+      "Quietly, i did not do this.",
+      "Quietly, i have nothing to hide.",
+      "Quietly, that accusation misses the mark.",
+      "Quietly, i am trying to help the crew.",
+      "Quietly, i have been keeping busy.",
+      "Quietly, i was focused on my own work."
+    ],
+    "agree": [
+      "Quietly, i agree we should question {player}.",
+      "Quietly, i am listening, and {player} worries me too.",
+      "Quietly, there may be something to that about {player}.",
+      "Quietly, i share the concern about {player}.",
+      "Quietly, i see your point about {player}.",
+      "Quietly, that fits my concerns about {player}."
+    ],
+    "doubt": [
+      "Quietly, let us be careful before blaming {player}.",
+      "Quietly, i need more than that to suspect {player}.",
+      "Quietly, that argument about {player} feels thin.",
+      "Quietly, could we be wrong about {player}?",
+      "Quietly, i am not convinced about {player}.",
+      "Quietly, do we actually have clues on {player}?"
+    ],
+    "claimAlibi": [
+      "Quietly, my route took me by {room}.",
+      "Quietly, i was working around {room}.",
+      "Quietly, check the area near {room}; I was there.",
+      "Quietly, i remember passing through {room}.",
+      "Quietly, i was near {room} earlier.",
+      "Quietly, i spent some time around {room}."
+    ],
+    "skipVote": [
+      "Quietly, i am skipping this verdict.",
+      "Quietly, no strong lead; skip.",
+      "Quietly, let us not rush a verdict.",
+      "Quietly, i cannot choose fairly yet.",
+      "Quietly, i would rather skip for now.",
+      "Quietly, we should wait for better clues."
+    ],
+    "afterEjectionRight": [
+      "Quietly, we caught the culprit.",
+      "Quietly, good work trusting the clues.",
+      "Quietly, we got it right.",
+      "Quietly, that decision paid off.",
+      "Quietly, that was the right call.",
+      "Quietly, our read was right."
+    ],
+    "afterEjectionWrong": [
+      "Quietly, we need better clues next time.",
+      "Quietly, an innocent was ejected.",
+      "Quietly, we rushed that decision.",
+      "Quietly, let us learn from that verdict.",
+      "Quietly, we got that wrong.",
+      "Quietly, that was a mistake."
+    ],
+    "idleBanter": [
+      "Quietly, stay safe out there.",
+      "Quietly, let us keep moving.",
+      "Quietly, i hope everyone is paying attention.",
+      "Quietly, we have work to do.",
+      "Quietly, anyone working on {task}?",
+      "Quietly, i am keeping an eye on {room}."
+    ]
+  }
+}

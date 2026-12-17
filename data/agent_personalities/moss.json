@@ -1,0 +1,102 @@
+{
+  "id": "moss",
+  "name": "Moss",
+  "description": "Moss is grounded and practical.",
+  "traits": {
+    "aggression": 0.46,
+    "taskFocus": 0.15,
+    "suspicion": 0.58,
+    "sociability": 0.27,
+    "bravery": 0.69,
+    "deceptionSkill": 0.38,
+    "talkativeness": 0.81,
+    "stubbornness": 0.5
+  },
+  "voice": [
+    "Sound grounded and practical.",
+    "Use short conversational sentences.",
+    "Stick to the stated intent."
+  ],
+  "lines": {
+    "reportBody": [
+      "Practical point: i found someone down near {room}.",
+      "Practical point: there is a discovery by {room}.",
+      "Practical point: everyone, a discovery was found around {room}.",
+      "Practical point: bad news: someone is down near {room}.",
+      "Practical point: i spotted a discovery in the {room} area.",
+      "Practical point: we have a discovery near {room}; stay sharp."
+    ],
+    "accuse": [
+      "Practical point: {player} looks worth checking to me.",
+      "Practical point: i want to hear from {player}.",
+      "Practical point: my attention is on {player}.",
+      "Practical point: something about {player} bothers me.",
+      "Practical point: can {player} explain where they were?",
+      "Practical point: i have doubts about {player}."
+    ],
+    "defend": [
+      "Practical point: i have been keeping busy.",
+      "Practical point: i was focused on my own work.",
+      "Practical point: i did not do this.",
+      "Practical point: i have nothing to hide.",
+      "Practical point: that accusation misses the mark.",
+      "Practical point: i am trying to help the crew."
+    ],
+    "agree": [
+      "Practical point: i see your point about {player}.",
+      "Practical point: that fits my concerns about {player}.",
+      "Practical point: i agree we should question {player}.",
+      "Practical point: i am listening, and {player} worries me too.",
+      "Practical point: there may be something to that about {player}.",
+      "Practical point: i share the concern about {player}."
+    ],
+    "doubt": [
+      "Practical point: i am not convinced about {player}.",
+      "Practical point: do we actually have details on {player}?",
+      "Practical point: let us be careful before blaming {player}.",
+      "Practical point: i need more than that to suspect {player}.",
+      "Practical point: that argument about {player} feels thin.",
+      "Practical point: could we be wrong about {player}?"
+    ],
+    "claimAlibi": [
+      "Practical point: i was near {room} earlier.",
+      "Practical point: i spent some time around {room}.",
+      "Practical point: my route took me by {room}.",
+      "Practical point: i was working around {room}.",
+      "Practical point: check the area near {room}; I was there.",
+      "Practical point: i remember passing through {room}."
+    ],
+    "skipVote": [
+      "Practical point: i would rather skip for now.",
+      "Practical point: we should wait for better details.",
+      "Practical point: i am skipping this choice.",
+      "Practical point: no strong lead; skip.",
+      "Practical point: let us not rush a choice.",
+      "Practical point: i cannot choose fairly yet."
+    ],
+    "afterEjectionRight": [
+      "Practical point: that was the right call.",
+      "Practical point: our read was right.",
+      "Practical point: we caught the culprit.",
+      "Practical point: good work trusting the details.",
+      "Practical point: we got it right.",
+      "Practical point: that decision paid off."
+    ],
+    "afterEjectionWrong": [
+      "Practical point: we got that wrong.",
+      "Practical point: that was a mistake.",
+      "Practical point: we need better details next time.",
+      "Practical point: an innocent was ejected.",
+      "Practical point: we rushed that decision.",
+      "Practical point: let us learn from that choice."
+    ],
+    "idleBanter": [
+      "Practical point: anyone working on {task}?",
+      "Practical point: i am keeping an eye on {room}.",
+      "Practical point: stay safe out there.",
+      "Practical point: let us keep moving.",
+      "Practical point: i hope everyone is paying attention.",
+      "Practical point: we have work to do."
+    ]
+  }
+}

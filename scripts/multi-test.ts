@@ -1,12 +1,13 @@
 // Multi-human Sim checks (online mode): per-colour inputs, per-colour votes, task win threshold,
 // disconnect hand-over to AI, snapshot round-trip into a mirror Sim.
 import { readFileSync } from "node:fs";
+import { SimpleAgent } from "../src/engine/agents";
 import { Sim } from "../src/engine/sim";
 import { NO_OF_MISSIONS } from "../src/engine/tasks";
 const map = JSON.parse(readFileSync(new URL("../public/data/map.json", import.meta.url), "utf8"));
 const fail = (m: string) => { console.error("FAIL:", m); process.exit(1); };
 
-let s = new Sim(map, { seed: 7, human: "Red", humans: ["Red", "Blue"], preGameTicks: 0, imposter: "Green" });
+let s = new Sim(map, { seed: 7, strategicTasks: false, human: "Red", humans: ["Red", "Blue"], preGameTicks: 0, imposter: "Green" });
 if (s.imposter !== "Green") fail("forced imposter");
 if (!s.humans.has("Blue") || !s.humans.has("Red")) fail("humans set");
 
@@ -26,6 +27,8 @@ if (s.phase !== "over" || s.winner !== "CREW") fail("crew should win after all t
 // meeting: both humans vote independently
 s = new Sim(map, { seed: 8, human: "Red", humans: ["Red", "Blue"], preGameTicks: 0, imposter: "Green" });
 s.meetingCooldown = 0;
+// Give the AI witnesses evidence so the test does not depend on random votes.
+for (const [c, agent] of s.agents) if (c !== "Red" && c !== "Blue" && c !== "Green" && agent instanceof SimpleAgent) agent.witness("Green", "vent");
 s.startMeeting("Red");
 while (s.meetingPhase !== 2) s.step();
 s.humanVote("Green", "Red");

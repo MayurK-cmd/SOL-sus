@@ -1,0 +1,102 @@
+{
+  "id": "orbit",
+  "name": "Orbit",
+  "description": "Orbit is deliberate and reserved.",
+  "traits": {
+    "aggression": 0.27,
+    "taskFocus": 0.69,
+    "suspicion": 0.38,
+    "sociability": 0.81,
+    "bravery": 0.5,
+    "deceptionSkill": 0.19,
+    "talkativeness": 0.62,
+    "stubbornness": 0.31
+  },
+  "voice": [
+    "Sound deliberate and reserved.",
+    "Use short conversational sentences.",
+    "Stick to the stated intent."
+  ],
+  "lines": {
+    "reportBody": [
+      "For the record, everyone, a loss was found around {room}.",
+      "For the record, bad news: someone is down near {room}.",
+      "For the record, i spotted a loss in the {room} area.",
+      "For the record, we have a loss near {room}; stay sharp.",
+      "For the record, i found someone down near {room}.",
+      "For the record, there is a loss by {room}."
+    ],
+    "accuse": [
+      "For the record, my attention is on {player}.",
+      "For the record, something about {player} bothers me.",
+      "For the record, can {player} explain where they were?",
+      "For the record, i have doubts about {player}.",
+      "For the record, {player} looks questionable to me.",
+      "For the record, i want to hear from {player}."
+    ],
+    "defend": [
+      "For the record, i did not do this.",
+      "For the record, i have nothing to hide.",
+      "For the record, that accusation misses the mark.",
+      "For the record, i am trying to help the crew.",
+      "For the record, i have been keeping busy.",
+      "For the record, i was focused on my own work."
+    ],
+    "agree": [
+      "For the record, i agree we should question {player}.",
+      "For the record, i am listening, and {player} worries me too.",
+      "For the record, there may be something to that about {player}.",
+      "For the record, i share the concern about {player}.",
+      "For the record, i see your point about {player}.",
+      "For the record, that fits my concerns about {player}."
+    ],
+    "doubt": [
+      "For the record, let us be careful before blaming {player}.",
+      "For the record, i need more than that to suspect {player}.",
+      "For the record, that argument about {player} feels thin.",
+      "For the record, could we be wrong about {player}?",
+      "For the record, i am not convinced about {player}.",
+      "For the record, do we actually have observations on {player}?"
+    ],
+    "claimAlibi": [
+      "For the record, my route took me by {room}.",
+      "For the record, i was working around {room}.",
+      "For the record, check the area near {room}; I was there.",
+      "For the record, i remember passing through {room}.",
+      "For the record, i was near {room} earlier.",
+      "For the record, i spent some time around {room}."
+    ],
+    "skipVote": [
+      "For the record, i am skipping this call.",
+      "For the record, no strong lead; skip.",
+      "For the record, let us not rush a call.",
+      "For the record, i cannot choose fairly yet.",
+      "For the record, i would rather skip for now.",
+      "For the record, we should wait for better observations."
+    ],
+    "afterEjectionRight": [
+      "For the record, we caught the culprit.",
+      "For the record, good work trusting the observations.",
+      "For the record, we got it right.",
+      "For the record, that decision paid off.",
+      "For the record, that was the right call.",
+      "For the record, our read was right."
+    ],
+    "afterEjectionWrong": [
+      "For the record, we need better observations next time.",
+      "For the record, an innocent was ejected.",
+      "For the record, we rushed that decision.",
+      "For the record, let us learn from that call.",
+      "For the record, we got that wrong.",
+      "For the record, that was a mistake."
+    ],
+    "idleBanter": [
+      "For the record, stay safe out there.",
+      "For the record, let us keep moving.",
+      "For the record, i hope everyone is paying attention.",
+      "For the record, we have work to do.",
+      "For the record, anyone working on {task}?",
+      "For the record, i am keeping an eye on {room}."
+    ]
+  }
+}

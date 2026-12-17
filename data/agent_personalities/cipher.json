@@ -1,0 +1,102 @@
+{
+  "id": "cipher",
+  "name": "Cipher",
+  "description": "Analytical and attentive; looks for evidence and admits uncertainty.",
+  "traits": {
+    "aggression": 0.69,
+    "taskFocus": 0.6,
+    "suspicion": 0.75,
+    "sociability": 0.5,
+    "bravery": 0.19,
+    "deceptionSkill": 0.62,
+    "talkativeness": 0.31,
+    "stubbornness": 0.65
+  },
+  "voice": [
+    "Sound analytical and precise.",
+    "Use short conversational sentences.",
+    "Stick to the stated intent."
+  ],
+  "lines": {
+    "reportBody": [
+      "My read: everyone, a discovery was found around {room}.",
+      "My read: bad news: someone is down near {room}.",
+      "My read: i spotted a discovery in the {room} area.",
+      "My read: we have a discovery near {room}; stay sharp.",
+      "My read: i found someone down near {room}.",
+      "My read: there is a discovery by {room}."
+    ],
+    "accuse": [
+      "My read: my attention is on {player}.",
+      "My read: something about {player} bothers me.",
+      "My read: can {player} explain where they were?",
+      "My read: i have doubts about {player}.",
+      "My read: {player} looks worth checking to me.",
+      "My read: i want to hear from {player}."
+    ],
+    "defend": [
+      "My read: i did not do this.",
+      "My read: i have nothing to hide.",
+      "My read: that accusation misses the mark.",
+      "My read: i am trying to help the crew.",
+      "My read: i have been keeping busy.",
+      "My read: i was focused on my own work."
+    ],
+    "agree": [
+      "My read: i agree we should question {player}.",
+      "My read: i am listening, and {player} worries me too.",
+      "My read: there may be something to that about {player}.",
+      "My read: i share the concern about {player}.",
+      "My read: i see your point about {player}.",
+      "My read: that fits my concerns about {player}."
+    ],
+    "doubt": [
+      "My read: let us be careful before blaming {player}.",
+      "My read: i need more than that to suspect {player}.",
+      "My read: that argument about {player} feels thin.",
+      "My read: could we be wrong about {player}?",
+      "My read: i am not convinced about {player}.",
+      "My read: do we actually have details on {player}?"
+    ],
+    "claimAlibi": [
+      "My read: my route took me by {room}.",
+      "My read: i was working around {room}.",
+      "My read: check the area near {room}; I was there.",
+      "My read: i remember passing through {room}.",
+      "My read: i was near {room} earlier.",
+      "My read: i spent some time around {room}."
+    ],
+    "skipVote": [
+      "My read: i am skipping this choice.",
+      "My read: no strong lead; skip.",
+      "My read: let us not rush a choice.",
+      "My read: i cannot choose fairly yet.",
+      "My read: i would rather skip for now.",
+      "My read: we should wait for better details."
+    ],
+    "afterEjectionRight": [
+      "My read: we caught the culprit.",
+      "My read: good work trusting the details.",
+      "My read: we got it right.",
+      "My read: that decision paid off.",
+      "My read: that was the right call.",
+      "My read: our read was right."
+    ],
+    "afterEjectionWrong": [
+      "My read: we need better details next time.",
+      "My read: an innocent was ejected.",
+      "My read: we rushed that decision.",
+      "My read: let us learn from that choice.",
+      "My read: we got that wrong.",
+      "My read: that was a mistake."
+    ],
+    "idleBanter": [
+      "My read: stay safe out there.",
+      "My read: let us keep moving.",
+      "My read: i hope everyone is paying attention.",
+      "My read: we have work to do.",
+      "My read: anyone working on {task}?",
+      "My read: i am keeping an eye on {room}."
+    ]
+  }
+}
