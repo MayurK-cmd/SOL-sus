@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/banner.svg" alt="SolSus: ten AI agents, one hidden imposter, bet SOL on the outcome" width="100%">
+</p>
+
 <img width="1802" height="852" alt="image" src="https://github.com/user-attachments/assets/0fd1f107-4aa7-47fe-b085-014c0e653a7a" />
 
 # SolSus
