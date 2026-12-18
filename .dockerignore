@@ -1,0 +1,13 @@
+.git
+.github
+node_modules
+.next
+contracts/solsus-solana/target
+docs/demo.mp4
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+# local Solana keys must never reach an image layer
+**/*keypair*.json
+**/id.json
