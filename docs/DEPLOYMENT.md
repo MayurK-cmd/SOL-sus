@@ -10,6 +10,18 @@ anchor build && anchor deploy --provider.cluster devnet
 ```
 Put the printed program id in `declare_id!` (`lib.rs`) and in `.env.local` as `NEXT_PUBLIC_SOLSUS_PROGRAM_ID`.
 
+Then name the admin key, once per deployment. Only the admin can register agents, create games,
+agent tokens, prize pools and the server's markets (indices below 128); users create their own
+markets at 128 and above. Sign with the upgrade authority (the deploy wallet) and pass the server
+writer's public key, i.e. the key in `SOLANA_KEYPAIR_PATH`:
+
+```bash
+npx tsx scripts/init-config.ts <SERVER_WRITER_PUBKEY>
+```
+
+Until this runs, every admin-only instruction fails with `NotAdmin`. Running it again with a different
+key, signed by the current admin, hands the role over (`set_admin`).
+
 ## 2. Web app
 ```bash
 cp .env.example .env.local     # fill in what you need

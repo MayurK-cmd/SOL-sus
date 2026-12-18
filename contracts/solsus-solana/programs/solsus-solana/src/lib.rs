@@ -11,6 +11,11 @@ use ephemeral_rollups_sdk::cpi::{DelegateConfig, delegate_account, DelegateAccou
 // Valid placeholder — replace with the real ID after `anchor deploy` prints it.
 declare_id!("697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB");
 
+/// Market indices below this are reserved for the server (admin). Users may create their own
+/// markets at this index or above. Game ids are unix timestamps, so without the reservation anyone
+/// could pre-create a future game's server markets with misleading questions.
+pub const USER_MARKET_START: u8 = 128;
+
 // ─────────────────────────────────────────────────────────────
 //  #[ephemeral] MUST precede #[program].
 //  It injects process_undelegation so delegated accounts can
@@ -21,26 +26,53 @@ declare_id!("697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB");
 pub mod solsus_solana {
     use super::*;
 
+    // ── ADMIN CONFIG ──────────────────────────────────────────
+
+    /// One-time setup: create the Config PDA naming the admin key (the server writer) allowed to
+    /// create games, agents, agent tokens and prize pools. Only the program's upgrade authority may
+    /// call this, so nobody can claim the admin role by initialising first.
+    pub fn initialize_config(ctx: Context<InitializeConfig>, admin: Pubkey) -> Result<()> {
+        let c = &mut ctx.accounts.config;
+        c.admin = admin;
+        c.bump = ctx.bumps.config;
+        emit!(AdminChanged { admin });
+        Ok(())
+    }
+
+    /// Hand the admin role to another key. Current admin only.
+    pub fn set_admin(ctx: Context<SetAdmin>, new_admin: Pubkey) -> Result<()> {
+        ctx.accounts.config.admin = new_admin;
+        emit!(AdminChanged { admin: new_admin });
+        Ok(())
+    }
+
     // ── AGENT REGISTRY ────────────────────────────────────────
 
     /// Create AgentStats PDA. Idempotent across games.
     /// Replaces: AgentRegistry.registerAgent(name)
     pub fn register_agent(ctx: Context<RegisterAgent>, colour: String) -> Result<()> {
         let s = &mut ctx.accounts.agent_stats;
-        s.colour = colour.clone();
-        s.games_played = 0;
-        s.wins = 0;
-        s.bump = ctx.bumps.agent_stats;
-        emit!(AgentCreated { colour, authority: ctx.accounts.authority.key() });
+        let caller = ctx.accounts.authority.key();
+        // init_if_needed: the owner is fixed by the first registration. Later calls are
+        // no-ops for the owner and rejected for anyone else, so a colour can't be taken over.
+        if s.authority == Pubkey::default() {
+            s.colour = colour.clone();
+            s.authority = caller;
+            s.bump = ctx.bumps.agent_stats;
+            emit!(AgentCreated { colour, authority: caller });
+        } else {
+            require!(s.authority == caller, SolSusError::NotAgentAuthority);
+        }
         Ok(())
     }
 
     /// Update AgentStats after a game.
     /// Replaces: AgentRegistry.updateAgent(id, won)
-    pub fn update_agent(ctx: Context<UpdateAgent>, colour: String, won: bool) -> Result<()> {
+    pub fn update_agent(ctx: Context<UpdateAgent>, _colour: String, won: bool) -> Result<()> {
         let s = &mut ctx.accounts.agent_stats;
-        s.games_played += 1;
-        if won { s.wins += 1; }
+        require!(s.authority == ctx.accounts.authority.key(), SolSusError::NotAgentAuthority);
+        s.games_played = s.games_played.checked_add(1).ok_or(SolSusError::Overflow)?;
+        if won { s.wins = s.wins.checked_add(1).ok_or(SolSusError::Overflow)?; }
         emit!(AgentUpdated { colour: s.colour.clone(), won });
         Ok(())
     }
@@ -118,6 +150,10 @@ pub mod solsus_solana {
         market_index: u8,
         question: String,
     ) -> Result<()> {
+        require!(question.len() <= 128, SolSusError::QuestionTooLong);
+        if market_index < USER_MARKET_START {
+            require!(ctx.accounts.config.admin == ctx.accounts.authority.key(), SolSusError::NotAdmin);
+        }
         let m = &mut ctx.accounts.market_state;
         m.game_id = game_id;
         m.market_index = market_index;
@@ -180,11 +216,11 @@ pub mod solsus_solana {
             record.bump = ctx.bumps.bet_record;
         }
         if yes {
-            market.yes_pool += amount_lamports;
-            record.yes_amount += amount_lamports;
+            market.yes_pool = market.yes_pool.checked_add(amount_lamports).ok_or(SolSusError::Overflow)?;
+            record.yes_amount = record.yes_amount.checked_add(amount_lamports).ok_or(SolSusError::Overflow)?;
         } else {
-            market.no_pool += amount_lamports;
-            record.no_amount += amount_lamports;
+            market.no_pool = market.no_pool.checked_add(amount_lamports).ok_or(SolSusError::Overflow)?;
+            record.no_amount = record.no_amount.checked_add(amount_lamports).ok_or(SolSusError::Overflow)?;
         }
         emit!(BetPlaced {
             game_id: market.game_id,
@@ -208,6 +244,7 @@ pub mod solsus_solana {
         imposter_colour: String,
         winner: String,
         outcomes: Vec<bool>,
+        replay_hash: [u8; 32],
     ) -> Result<()> {
         let gs = &mut ctx.accounts.game_state;
         require!(gs.status == GameStatus::Running, SolSusError::GameNotRunning);
@@ -215,7 +252,10 @@ pub mod solsus_solana {
         gs.status = GameStatus::Finished;
         gs.imposter_colour = imposter_colour.clone();
         gs.winner = winner.clone();
-        emit!(GameFinished { game_id, imposter_colour, winner, outcomes });
+        // The replay hash is the SHA-256 of the match event log (src/chain/replay.ts), so the
+        // value on chain can be re-derived from the downloaded replay.
+        gs.game_hash = replay_hash;
+        emit!(GameFinished { game_id, imposter_colour, winner, outcomes, replay_hash });
         Ok(())
     }
 
@@ -255,6 +295,7 @@ pub mod solsus_solana {
     ) -> Result<()> {
         let gs = &ctx.accounts.game_state;
         require!(gs.status == GameStatus::Finished, SolSusError::WrongStatus);
+        require!(gs.resolver == ctx.accounts.authority.key(), SolSusError::NotResolver);
         let m = &mut ctx.accounts.market_state;
         require!(!m.resolved, SolSusError::MarketAlreadyResolved);
         m.resolved = true;
@@ -746,9 +787,17 @@ pub struct AgentStats {
     pub colour: String,         // 4 + 32
     pub games_played: u64,
     pub wins: u64,
+    pub authority: Pubkey,      // who may update this record
     pub bump: u8,
 }
-impl AgentStats { pub const LEN: usize = 8 + 4 + 32 + 8 + 8 + 1; }
+impl AgentStats { pub const LEN: usize = 8 + 4 + 32 + 8 + 8 + 32 + 1; }
+
+#[account]
+pub struct Config {
+    pub admin: Pubkey,
+    pub bump: u8,
+}
+impl Config { pub const LEN: usize = 8 + 32 + 1; }
 
 #[account]
 #[derive(Default)]
@@ -858,16 +907,41 @@ impl PrizeClaim { pub const LEN: usize = 8 + 32 + 32 + 8 + 1; }
 // ─────────────────────────────────────────────────────────────
 
 #[derive(Accounts)]
+pub struct InitializeConfig<'info> {
+    #[account(init, payer = authority, space = Config::LEN, seeds = [b"config"], bump)]
+    pub config: Account<'info, Config>,
+    #[account(mut)]
+    pub authority: Signer<'info>,
+    #[account(constraint = program.programdata_address()? == Some(program_data.key()) @ SolSusError::NotAdmin)]
+    pub program: Program<'info, crate::program::SolsusSolana>,
+    #[account(constraint = program_data.upgrade_authority_address == Some(authority.key()) @ SolSusError::NotAdmin)]
+    pub program_data: Account<'info, ProgramData>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct SetAdmin<'info> {
+    #[account(mut, seeds = [b"config"], bump = config.bump, has_one = admin @ SolSusError::NotAdmin)]
+    pub config: Account<'info, Config>,
+    pub admin: Signer<'info>,
+}
+
+#[derive(Accounts)]
 #[instruction(colour: String)]
 pub struct RegisterAgent<'info> {
     #[account(
-        init, payer = authority, space = AgentStats::LEN,
+        init_if_needed, payer = authority, space = AgentStats::LEN,
         seeds = [b"agent", colour.as_bytes()], bump
     )]
     pub agent_stats: Account<'info, AgentStats>,
     #[account(mut)]
     pub authority: Signer<'info>,
     pub system_program: Program<'info, System>,
+    #[account(
+        seeds = [b"config"], bump = config.bump,
+        constraint = config.admin == authority.key() @ SolSusError::NotAdmin
+    )]
+    pub config: Account<'info, Config>,
 }
 
 #[derive(Accounts)]
@@ -889,6 +963,11 @@ pub struct CreateGame<'info> {
     #[account(mut)]
     pub authority: Signer<'info>,
     pub system_program: Program<'info, System>,
+    #[account(
+        seeds = [b"config"], bump = config.bump,
+        constraint = config.admin == authority.key() @ SolSusError::NotAdmin
+    )]
+    pub config: Account<'info, Config>,
 }
 
 /// SDK 0.16.2: #[delegate] is a STRUCT-LEVEL macro.
@@ -933,6 +1012,8 @@ pub struct CreateMarket<'info> {
     #[account(mut)]
     pub authority: Signer<'info>,
     pub system_program: Program<'info, System>,
+    #[account(seeds = [b"config"], bump = config.bump)]
+    pub config: Account<'info, Config>,
 }
 
 /// Same pattern: #[delegate] on the struct, `del` in the field's account constraint.
@@ -1074,6 +1155,11 @@ pub struct CreateAgentToken<'info> {
     pub token_program: Program<'info, Token>,
     pub associated_token_program: Program<'info, AssociatedToken>,
     pub system_program: Program<'info, System>,
+    #[account(
+        seeds = [b"config"], bump = config.bump,
+        constraint = config.admin == authority.key() @ SolSusError::NotAdmin
+    )]
+    pub config: Account<'info, Config>,
 }
 
 #[derive(Accounts)]
@@ -1181,6 +1267,11 @@ pub struct CreatePrizePool<'info> {
     #[account(mut)]
     pub authority: Signer<'info>,
     pub system_program: Program<'info, System>,
+    #[account(
+        seeds = [b"config"], bump = config.bump,
+        constraint = config.admin == authority.key() @ SolSusError::NotAdmin
+    )]
+    pub config: Account<'info, Config>,
 }
 
 #[derive(Accounts)]
@@ -1200,7 +1291,8 @@ pub struct DepositPrize<'info> {
 #[instruction(game_id: u64, colour: String, percentage: u8)]
 pub struct CreateTokenReward<'info> {
     #[account(
-        seeds = [b"prize_pool", game_id.to_le_bytes().as_ref()], bump = prize_pool.bump
+        seeds = [b"prize_pool", game_id.to_le_bytes().as_ref()], bump = prize_pool.bump,
+        has_one = authority
     )]
     pub prize_pool: Account<'info, PrizePool>,
     #[account(
@@ -1294,13 +1386,15 @@ pub enum GameStatus {
 //  EVENTS
 // ─────────────────────────────────────────────────────────────
 
+#[event] pub struct AdminChanged   { pub admin: Pubkey }
 #[event] pub struct AgentCreated   { pub colour: String, pub authority: Pubkey }
 #[event] pub struct AgentUpdated   { pub colour: String, pub won: bool }
 #[event] pub struct GameCreated    { pub game_id: u64,   pub game_hash: [u8; 32] }
 #[event] pub struct GameFinished   {
     pub game_id: u64, pub imposter_colour: String,
-    pub winner: String, pub outcomes: Vec<bool>,
+    pub winner: String, pub outcomes: Vec<bool>, pub replay_hash: [u8; 32],
 }
+#[event] pub struct MarketResolved { pub game_id: u64, pub market_index: u8, pub outcome: bool }
 #[event] pub struct MarketCreated  { pub game_id: u64, pub market_index: u8, pub question: String }
 #[event] pub struct BetPlaced      {
     pub game_id: u64, pub market_index: u8,
@@ -1353,4 +1447,6 @@ pub enum SolSusError {
     #[msg("No agent tokens held")]         NoAgentTokens,
     #[msg("Invalid token state account")]  NotWritableTokenState,
     #[msg("Arithmetic overflow")]           Overflow,
+    #[msg("Caller does not own this agent record")] NotAgentAuthority,
+    #[msg("Caller is not the admin")]      NotAdmin,
 }

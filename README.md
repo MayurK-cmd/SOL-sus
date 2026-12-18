@@ -84,8 +84,9 @@ Recorded-match lifecycle (server writer in `src/server/chain.ts`, enabled with `
 4. `commit_and_undelegate_game` settles state back to Solana base layer; `resolve_market_base` resolves markets.
 5. `claim_reward` pays winners pro rata: `your bet x total pool / winning pool`.
 
-After any match, **Download replay** saves the full event log and shows its SHA-256 hash — the same hash stored
-on chain in `GameState` at creation, so recordings are tamper-evident. Tick the toolbar checkbox
+After any match, **Download replay** saves the full event log and shows its SHA-256 hash. That hash is what
+`finish_game` writes into `GameState.game_hash`, so the value on chain is one you can recompute from the
+downloaded file, and recordings are tamper-evident. Tick the toolbar checkbox
 **Record on Solana (next match)** to make the game write its own match on chain. This spends SOL from the
 configured devnet keypair, so it is off unless you enable it (see below).
 
@@ -142,16 +143,39 @@ anchor build
 anchor deploy   # deploys to the cluster in Anchor.toml (MagicBlock devnet RPC)
 ```
 
+If `anchor build` fails on a dependency that needs the 2024 edition, the toolchain is the cause, not the
+program: agave 2.3.x ships platform-tools v1.48 (rust 1.84), which cannot parse `edition2024` crates in this
+lockfile. Build with a newer platform-tools instead:
+
+```bash
+cargo-build-sbf --tools-version v1.58 --manifest-path programs/solsus-solana/Cargo.toml
+solana program deploy --program-id target/deploy/solsus_solana-keypair.json \
+  --url https://rpc.magicblock.app/devnet target/deploy/solsus_solana.so
+```
+
 Currently deployed program id: `697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB` (kept in sync across
 `declare_id!` in `lib.rs`, `Anchor.toml`, and the `NEXT_PUBLIC_SOLSUS_PROGRAM_ID` default). `anchor build`
 syncs ids between the keypair in `target/deploy/` (gitignored — never commit it) and `Anchor.toml`/`lib.rs`;
 rebuild once after a sync. The program crate enables Anchor's `idl-build` feature so `anchor build` also emits
 `target/idl/solsus_solana.json`. More in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
+Then name the admin key, once per deployment. Only the admin can register agents, create games,
+agent tokens, prize pools and the server's markets (indices below 128); users create their own
+markets at 128 and above. Sign with the upgrade authority (the deploy wallet) and pass the server
+writer's public key, i.e. the key in `SOLANA_KEYPAIR_PATH`:
+
+```bash
+npx tsx scripts/init-config.ts <SERVER_WRITER_PUBKEY>
+```
+
+Until this runs, every admin-only instruction fails with `NotAdmin`. Running it again with a different
+key, signed by the current admin, hands the role over (`set_admin`).
+
 ## Testing
 
 ```bash
 npm test             # headless simulation tests (spectator/solo matches, sabotage, vents, multiplayer rules)
+npx tsx scripts/chain-encoding-test.ts   # client instruction encoding vs the program's own encoding (needs cargo, see below)
 npm run typecheck    # tsc --noEmit
 npm run test:e2e     # end-to-end on-chain test against the deployed program
 ```
