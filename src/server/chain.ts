@@ -314,6 +314,28 @@ async function distributeWinnerPrize(gameId: number, winner: "CREW" | "IMPOSTER"
   return `prize distributed 100% to ${imposter} agent token`;
 }
 
+const INTENT_TOO_LARGE = /0xa0000002/i;
+
+/** commit_and_undelegate `accounts` via settle_accounts, halving a chunk the validator finds too large. */
+async function settleChunked(er: Connection, k: Keypair, gameId: number, accounts: PublicKey[], size = 8): Promise<number> {
+  let done = 0;
+  for (let i = 0; i < accounts.length; ) {
+    const chunk = accounts.slice(i, i + size);
+    try {
+      await send(er, ixSettleAccounts(k.publicKey, gameId, chunk));
+    } catch (e) {
+      if (size > 1 && INTENT_TOO_LARGE.test(String(e instanceof Error ? e.message : e))) {
+        size = Math.max(1, size >> 1);
+        continue;
+      }
+      throw e;
+    }
+    i += chunk.length;
+    done += chunk.length;
+  }
+  return done;
+}
+
 export async function endOnChain(
   gameId: number,
   winner: "CREW" | "IMPOSTER",
@@ -344,12 +366,14 @@ export async function endOnChain(
     // Tickets and user markets first, in transaction-sized chunks, then the game with the auto
     // markets. Committing the tickets before the markets they paid into lets the validator's fee
     // vault net the lamports out (the market side of each bet settles after the ticket side).
+    // The validator caps the size of one commit intent (custom error 0xA0000002,
+    // INTENT_TOO_LARGE_ERR): the game with all nine auto markets is already over it. So every
+    // ticket and market goes through settle_accounts in chunks that halve until they fit, and
+    // the game commits on its own.
     const extras = await delegatedExtras(g);
-    for (let i = 0; i < extras.length; i += 16) {
-      await send(g.er, ixSettleAccounts(k.publicKey, gameId, extras.slice(i, i + 16)));
-      settled += Math.min(16, extras.length - i);
-    }
-    await send(g.er, ixCommitAndUndelegate(k.publicKey, gameId, indices));
+    settled = await settleChunked(g.er, k, gameId, extras);
+    await settleChunked(g.er, k, gameId, indices.map((i) => marketPda(gameId, i)));
+    await send(g.er, ixCommitAndUndelegate(k.publicKey, gameId, []));
 
     // wait for the GameState to be owned by the program on the base layer again
     let back = false;
