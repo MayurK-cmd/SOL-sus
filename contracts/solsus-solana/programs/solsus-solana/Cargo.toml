@@ -17,11 +17,15 @@ cpi = ["no-entrypoint"]
 default = []
 
 [dependencies]
-# anchor-lang 1.x: SDK 0.16.2 requires "1.0" (>=1.0.0, <2.0.0).
-# Use latest 1.x so anchor-derive-accounts 1.2.2 (already cached) aligns.
+# anchor-lang 1.x (ephemeral-rollups-sdk 0.18 and session-keys 3.1 both target Anchor 1.x).
 anchor-lang = { version = "1", features = ["init-if-needed"] }
-# ephemeral-rollups-sdk: 0.16.2 — the version pinned in every working engine example.
+# MagicBlock ephemeral rollups + VRF. 0.18.x is the line MagicBlock's docs pin; devnet validators run 2.1.x.
 # feature "anchor" targets Anchor 1.x (not "anchor-compat" which is for 0.28–0.30.x).
-ephemeral-rollups-sdk = { version = "=0.16.2", features = ["anchor"] }
+ephemeral-rollups-sdk = { version = "=0.18.2", features = ["anchor", "vrf"] }
+# MagicBlock session keys (gpl_session, KeyspM2ssCJbqUhQ4k7sveSiY4WjnYsrXkC8oDbwde5): SessionTokenV2 on place_bet.
+session-keys = { version = "=3.1.1", features = ["no-entrypoint"] }
 # SPL token support for the agent-token port (mint/ATA/vault transfers).
 anchor-spl = { version = "1", features = ["token", "associated_token"] }
+
+[dev-dependencies]
+serde_json = "1"

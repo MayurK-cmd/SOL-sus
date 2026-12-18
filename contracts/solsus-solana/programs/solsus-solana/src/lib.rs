@@ -5,11 +5,94 @@ use anchor_lang::AccountDeserialize;
 use anchor_spl::associated_token::AssociatedToken;
 use anchor_spl::token::{self, Mint, Token, TokenAccount};
 use ephemeral_rollups_sdk::anchor::{commit, delegate, ephemeral};
-use ephemeral_rollups_sdk::ephem::commit_and_undelegate_accounts;
+use ephemeral_rollups_sdk::ephem::{FoldableIntentBuilder, MagicIntentBundleBuilder};
+use session_keys::{SessionTokenV2, ValidityCheckerV2};
 use ephemeral_rollups_sdk::cpi::{DelegateConfig, delegate_account, DelegateAccounts};
+use ephemeral_rollups_sdk::anchor::{vrf, vrf_callback};
+use ephemeral_rollups_sdk::vrf as vrf_sdk;
+use ephemeral_rollups_sdk::vrf::instructions::{create_request_randomness_ix_const, RequestRandomnessParams};
+use ephemeral_rollups_sdk::vrf::types::SerializableAccountMeta;
 
 // Valid placeholder — replace with the real ID after `anchor deploy` prints it.
 declare_id!("697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB");
+
+/// Market indices below this are reserved for the server (admin). Users may create their own
+/// markets at this index or above. Game ids are unix timestamps, so without the reservation anyone
+/// could pre-create a future game's server markets with misleading questions.
+pub const USER_MARKET_START: u8 = 128;
+
+/// GameState.imposter_index before MagicBlock VRF has picked the Imposter.
+pub const NO_IMPOSTER: u8 = u8::MAX;
+
+/// Read a typed account of this program from an untyped one without keeping a borrow (used for
+/// `del` accounts, which must stay untyped so Anchor does not write them after delegation).
+fn load_owned<T: AccountDeserialize>(acc: &UncheckedAccount) -> Result<T> {
+    require_keys_eq!(*acc.owner, crate::ID, ErrorCode::AccountOwnedByWrongProgram);
+    let data = acc.try_borrow_data()?;
+    T::try_deserialize(&mut &data[..])
+}
+
+/// Bets one ticket can hold, one entry per market.
+pub const MAX_POSITIONS: usize = 8;
+/// After this long a game that never finished can be cancelled by anyone, which refunds every stake.
+pub const CANCEL_AFTER_SECS: i64 = 6 * 60 * 60;
+
+/// Read a GameState whatever owns it right now: this program, or the delegation program while the
+/// game is on the rollup (the base-layer copy keeps its data). The caller checks the address.
+fn read_game_any_owner(acc: &UncheckedAccount) -> Result<GameState> {
+    let data = acc.try_borrow_data()?;
+    GameState::try_deserialize(&mut &data[..])
+}
+
+/// Delegation settings for a game's accounts: its pinned validator (if any), and no periodic
+/// commits (`DelegateConfig::default()` = u32::MAX ms). State is committed only when the program
+/// asks (settle_accounts / commit_and_undelegate_game). A timed commit every few seconds would
+/// pass MagicBlock's 10 free commits per delegated account within one match.
+fn delegate_config(gs: &GameState) -> DelegateConfig {
+    DelegateConfig {
+        validator: (gs.er_validator != Pubkey::default()).then_some(gs.er_validator),
+        ..DelegateConfig::default()
+    }
+}
+
+/// A ticket is spent by its owner's wallet or by a MagicBlock session key the owner created for
+/// this program (gpl_session `SessionTokenV2`, still valid). Session keys let the betting page sign
+/// bets on the rollup without a wallet popup per bet.
+fn check_ticket_signer<'info>(
+    signer: &Signer<'info>,
+    owner: Pubkey,
+    session: &Option<Account<'info, SessionTokenV2>>,
+) -> Result<()> {
+    if signer.key() == owner {
+        return Ok(());
+    }
+    let token = session.as_ref().ok_or(SolSusError::NotTicketOwner)?;
+    require!(
+        token.authority == owner && token.session_signer == signer.key() && token.target_program == crate::ID,
+        SolSusError::InvalidSession
+    );
+    let valid = token.validate(ValidityCheckerV2 {
+        session_token: token.clone(),
+        session_signer: signer.clone(),
+        authority: owner,
+        target_program: crate::ID,
+    })?;
+    require!(valid, SolSusError::InvalidSession);
+    Ok(())
+}
+
+/// Move lamports between two accounts this program owns (works on the rollup too, where both are
+/// delegated; the balances settle to the base layer when they are committed together).
+fn move_lamports(from: &AccountInfo, to: &AccountInfo, amount: u64) -> Result<()> {
+    let mut f = from.try_borrow_mut_lamports()?;
+    let mut t = to.try_borrow_mut_lamports()?;
+    **f = f.checked_sub(amount).ok_or(SolSusError::InsufficientBalance)?;
+    **t = t.checked_add(amount).ok_or(SolSusError::Overflow)?;
+    Ok(())
+}
+
+/// This program's VRF requester identity PDA ([b"identity"]), derived at compile time.
+const VRF_PROGRAM_IDENTITY: Pubkey = vrf_sdk::consts::program_identity_pubkey(&crate::ID);
 
 // ─────────────────────────────────────────────────────────────
 //  #[ephemeral] MUST precede #[program].
@@ -21,26 +104,53 @@ declare_id!("697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB");
 pub mod solsus_solana {
     use super::*;
 
+    // ── ADMIN CONFIG ──────────────────────────────────────────
+
+    /// One-time setup: create the Config PDA naming the admin key (the server writer) allowed to
+    /// create games, agents, agent tokens and prize pools. Only the program's upgrade authority may
+    /// call this, so nobody can claim the admin role by initialising first.
+    pub fn initialize_config(ctx: Context<InitializeConfig>, admin: Pubkey) -> Result<()> {
+        let c = &mut ctx.accounts.config;
+        c.admin = admin;
+        c.bump = ctx.bumps.config;
+        emit!(AdminChanged { admin });
+        Ok(())
+    }
+
+    /// Hand the admin role to another key. Current admin only.
+    pub fn set_admin(ctx: Context<SetAdmin>, new_admin: Pubkey) -> Result<()> {
+        ctx.accounts.config.admin = new_admin;
+        emit!(AdminChanged { admin: new_admin });
+        Ok(())
+    }
+
     // ── AGENT REGISTRY ────────────────────────────────────────
 
     /// Create AgentStats PDA. Idempotent across games.
     /// Replaces: AgentRegistry.registerAgent(name)
     pub fn register_agent(ctx: Context<RegisterAgent>, colour: String) -> Result<()> {
         let s = &mut ctx.accounts.agent_stats;
-        s.colour = colour.clone();
-        s.games_played = 0;
-        s.wins = 0;
-        s.bump = ctx.bumps.agent_stats;
-        emit!(AgentCreated { colour, authority: ctx.accounts.authority.key() });
+        let caller = ctx.accounts.authority.key();
+        // init_if_needed: the owner is fixed by the first registration. Later calls are
+        // no-ops for the owner and rejected for anyone else, so a colour can't be taken over.
+        if s.authority == Pubkey::default() {
+            s.colour = colour.clone();
+            s.authority = caller;
+            s.bump = ctx.bumps.agent_stats;
+            emit!(AgentCreated { colour, authority: caller });
+        } else {
+            require!(s.authority == caller, SolSusError::NotAgentAuthority);
+        }
         Ok(())
     }
 
     /// Update AgentStats after a game.
     /// Replaces: AgentRegistry.updateAgent(id, won)
-    pub fn update_agent(ctx: Context<UpdateAgent>, colour: String, won: bool) -> Result<()> {
+    pub fn update_agent(ctx: Context<UpdateAgent>, _colour: String, won: bool) -> Result<()> {
         let s = &mut ctx.accounts.agent_stats;
-        s.games_played += 1;
-        if won { s.wins += 1; }
+        require!(s.authority == ctx.accounts.authority.key(), SolSusError::NotAgentAuthority);
+        s.games_played = s.games_played.checked_add(1).ok_or(SolSusError::Overflow)?;
+        if won { s.wins = s.wins.checked_add(1).ok_or(SolSusError::Overflow)?; }
         emit!(AgentUpdated { colour: s.colour.clone(), won });
         Ok(())
     }
@@ -54,6 +164,7 @@ pub mod solsus_solana {
         game_id: u64,
         game_hash: [u8; 32],
         agent_colours: Vec<String>,
+        er_validator: Pubkey,
     ) -> Result<()> {
         let gs = &mut ctx.accounts.game_state;
         gs.game_id = game_id;
@@ -64,6 +175,12 @@ pub mod solsus_solana {
         gs.imposter_colour = String::new();
         gs.winner = String::new();
         gs.tick_count = 0;
+        gs.imposter_index = NO_IMPOSTER;
+        gs.vrf_randomness = [0u8; 32];
+        // Game, markets and tickets are all delegated to this validator, so bets (which touch a
+        // ticket and a market) always run on one rollup. Pubkey::default() = let MagicBlock choose.
+        gs.er_validator = er_validator;
+        gs.created_at = Clock::get()?.unix_timestamp;
         gs.bump = ctx.bumps.game_state;
         emit!(GameCreated { game_id, game_hash });
         Ok(())
@@ -73,22 +190,68 @@ pub mod solsus_solana {
     /// Call this on base layer after create_game confirms.
     /// Uses the #[delegate] struct macro — ctx.accounts.delegate_game_state(...)
     pub fn delegate_game(ctx: Context<DelegateGame>, game_id: u64) -> Result<()> {
+        // `del` accounts are untyped (the delegation program owns them once the handler returns, so
+        // Anchor must not write them back). Check the account really is a GameState of this game first.
+        let gs: GameState = load_owned(&ctx.accounts.game_state)?;
+        require!(gs.game_id == game_id, SolSusError::WrongStatus);
+        require!(gs.resolver == ctx.accounts.payer.key(), SolSusError::NotResolver);
         let id_bytes = game_id.to_le_bytes();
         let pda_seeds: &[&[u8]] = &[b"game", &id_bytes];
         ctx.accounts.delegate_game_state(
             &ctx.accounts.payer.clone(),
             pda_seeds,
-            DelegateConfig { commit_frequency_ms: 3_000, validator: None },
+            delegate_config(&gs),
         )?;
         Ok(())
     }
 
-    /// Transition Created → Running.
-    pub fn start_game(ctx: Context<UpdateGameState>, _game_id: u64) -> Result<()> {
+    /// Close betting and ask MagicBlock VRF to pick the Imposter. Created → Locked.
+    ///
+    /// Bets are accepted only while the game is Created, so after this instruction no bet can land,
+    /// and nobody (the server included) knows who the Imposter is until the VRF callback below runs.
+    /// Resolver only. Callable again while Locked to re-request if a callback never arrived; the
+    /// first callback to land wins and later ones are rejected.
+    /// Send it to the layer that owns the game: the ephemeral rollup (queue
+    /// DEFAULT_EPHEMERAL_QUEUE, fee-exempt) once delegated, else the base layer (DEFAULT_QUEUE).
+    pub fn lock_game(ctx: Context<LockGame>, _game_id: u64, caller_seed: [u8; 32]) -> Result<()> {
+        let game_key = ctx.accounts.game_state.key();
+        {
+            let gs = &mut ctx.accounts.game_state;
+            require!(
+                gs.status == GameStatus::Created || gs.status == GameStatus::Locked,
+                SolSusError::WrongStatus
+            );
+            require!(gs.resolver == ctx.accounts.payer.key(), SolSusError::NotResolver);
+            require!(!gs.agent_colours.is_empty(), SolSusError::NoAgents);
+            gs.status = GameStatus::Locked;
+            emit!(BettingLocked { game_id: gs.game_id });
+        }
+        let ix = create_request_randomness_ix_const(RequestRandomnessParams {
+            payer: ctx.accounts.payer.key(),
+            oracle_queue: ctx.accounts.oracle_queue.key(),
+            callback_program_id: crate::ID,
+            callback_discriminator: instruction::CallbackPickImposter::DISCRIMINATOR.to_vec(),
+            caller_seed,
+            accounts_metas: Some(vec![SerializableAccountMeta { pubkey: game_key, is_signer: false, is_writable: true }]),
+            callback_args: None,
+        }, VRF_PROGRAM_IDENTITY);
+        ctx.accounts.invoke_signed_vrf(&ctx.accounts.payer.to_account_info(), &ix)?;
+        Ok(())
+    }
+
+    /// VRF callback: pick the Imposter from the agents, unbiased. Locked → Running.
+    /// Only the VRF program can call it (#[vrf_callback] checks the scoped identity signer), and only
+    /// once per game: a second fulfillment finds the game Running and is rejected.
+    pub fn callback_pick_imposter(ctx: Context<CallbackPickImposter>, randomness: [u8; 32]) -> Result<()> {
         let gs = &mut ctx.accounts.game_state;
-        require!(gs.status == GameStatus::Created, SolSusError::WrongStatus);
-        require!(gs.resolver == ctx.accounts.resolver.key(), SolSusError::NotResolver);
+        require!(gs.status == GameStatus::Locked, SolSusError::WrongStatus);
+        let n = gs.agent_colours.len();
+        require!(n > 0 && n <= NO_IMPOSTER as usize, SolSusError::NoAgents);
+        let idx = vrf_sdk::rnd::random_u8_with_range(&randomness, 0, (n - 1) as u8);
+        gs.imposter_index = idx;
+        gs.vrf_randomness = randomness;
         gs.status = GameStatus::Running;
+        emit!(ImposterPicked { game_id: gs.game_id, imposter_index: idx, imposter: gs.agent_colours[idx as usize].clone() });
         Ok(())
     }
 
@@ -103,7 +266,8 @@ pub mod solsus_solana {
     ) -> Result<()> {
         let gs = &mut ctx.accounts.game_state;
         require!(gs.status == GameStatus::Running, SolSusError::GameNotRunning);
-        gs.tick_count += 1;
+        require!(gs.resolver == ctx.accounts.authority.key(), SolSusError::NotResolver);
+        gs.tick_count = gs.tick_count.checked_add(1).ok_or(SolSusError::Overflow)?;
         emit!(GameTickEvent { game_id, tick: gs.tick_count, event_type, agent_colour, data_json });
         Ok(())
     }
@@ -118,6 +282,10 @@ pub mod solsus_solana {
         market_index: u8,
         question: String,
     ) -> Result<()> {
+        require!(question.len() <= 128, SolSusError::QuestionTooLong);
+        if market_index < USER_MARKET_START {
+            require!(ctx.accounts.config.admin == ctx.accounts.authority.key(), SolSusError::NotAdmin);
+        }
         let m = &mut ctx.accounts.market_state;
         m.game_id = game_id;
         m.market_index = market_index;
@@ -138,60 +306,114 @@ pub mod solsus_solana {
         game_id: u64,
         market_index: u8,
     ) -> Result<()> {
+        let m: MarketState = load_owned(&ctx.accounts.market_state)?;
+        require!(m.game_id == game_id && m.market_index == market_index, SolSusError::WrongStatus);
+        let gs = read_game_any_owner(&ctx.accounts.game_state)?;
         let id_bytes = game_id.to_le_bytes();
         let pda_seeds: &[&[u8]] = &[b"market", &id_bytes, &[market_index]];
         ctx.accounts.delegate_market_state(
             &ctx.accounts.payer.clone(),
             pda_seeds,
-            DelegateConfig { commit_frequency_ms: 3_000, validator: None },
+            delegate_config(&gs),
         )?;
         Ok(())
     }
 
-    /// Place a YES or NO bet. Runs on the ER, gasless for user.
-    /// Replaces: PredictionMarket.betYes / betNo
-    pub fn place_bet(
-        ctx: Context<PlaceBet>,
-        _game_id: u64,
-        _market_index: u8,
-        yes: bool,
-        amount_lamports: u64,
-    ) -> Result<()> {
-        require!(!ctx.accounts.market_state.resolved, SolSusError::MarketAlreadyResolved);
-        require!(amount_lamports > 0, SolSusError::ZeroAmount);
+    // ── BETTING: tickets (deposit vault) + session keys ─────────
+    //
+    // A rollup only writes accounts delegated to it, so a bet cannot debit a wallet or create a
+    // bet record there. Instead each bettor funds a per-game ticket on the base layer and delegates
+    // it to the game's validator (open_ticket + delegate_ticket, one transaction). Bets on the
+    // rollup move lamports ticket -> market and record the position in the ticket. After the game,
+    // the ticket is committed back with the markets and claim_ticket pays out on the base layer.
 
-        // Custody: move the stake into the market PDA so `claim_reward` payouts are backed
-        // by real lamports (previously only the pool counters were updated).
+    /// Base layer: create (or top up, while not delegated) the caller's ticket for a game.
+    pub fn open_ticket(ctx: Context<OpenTicket>, game_id: u64, amount_lamports: u64) -> Result<()> {
+        require!(amount_lamports > 0, SolSusError::ZeroAmount);
+        let gs = read_game_any_owner(&ctx.accounts.game_state)?;
+        require!(gs.game_id == game_id && gs.status == GameStatus::Created, SolSusError::BettingClosed);
         anchor_lang::system_program::transfer(
             CpiContext::new(
                 ctx.accounts.system_program.key(),
                 anchor_lang::system_program::Transfer {
-                    from: ctx.accounts.bettor.to_account_info(),
-                    to: ctx.accounts.market_state.to_account_info(),
+                    from: ctx.accounts.owner.to_account_info(),
+                    to: ctx.accounts.ticket.to_account_info(),
                 },
             ),
             amount_lamports,
         )?;
+        let t = &mut ctx.accounts.ticket;
+        if t.owner == Pubkey::default() {
+            t.owner = ctx.accounts.owner.key();
+            t.game_id = game_id;
+            t.bump = ctx.bumps.ticket;
+        }
+        t.balance = t.balance.checked_add(amount_lamports).ok_or(SolSusError::Overflow)?;
+        t.deposited = t.deposited.checked_add(amount_lamports).ok_or(SolSusError::Overflow)?;
+        emit!(TicketFunded { game_id, owner: t.owner, amount_lamports, balance: t.balance });
+        Ok(())
+    }
 
-        let market = &mut ctx.accounts.market_state;
-        let record = &mut ctx.accounts.bet_record;
-        if record.bettor == Pubkey::default() {
-            record.bettor = ctx.accounts.bettor.key();
-            record.bump = ctx.bumps.bet_record;
-        }
+    /// Base layer: delegate the ticket to the same rollup validator as the game.
+    pub fn delegate_ticket(ctx: Context<DelegateTicket>, game_id: u64) -> Result<()> {
+        let t: Ticket = load_owned(&ctx.accounts.ticket)?;
+        require!(t.game_id == game_id && t.owner == ctx.accounts.payer.key(), SolSusError::NotTicketOwner);
+        let gs = read_game_any_owner(&ctx.accounts.game_state)?;
+        let id_bytes = game_id.to_le_bytes();
+        let owner = t.owner;
+        let pda_seeds: &[&[u8]] = &[b"ticket", &id_bytes, owner.as_ref()];
+        ctx.accounts.delegate_ticket(
+            &ctx.accounts.payer.clone(),
+            pda_seeds,
+            delegate_config(&gs),
+        )?;
+        Ok(())
+    }
+
+    /// Place a YES or NO bet from a ticket. Runs on the rollup (or the base layer when nothing is
+    /// delegated). Signed by the ticket owner or a valid session key of theirs.
+    pub fn place_bet(
+        ctx: Context<PlaceBet>,
+        _game_id: u64,
+        market_index: u8,
+        yes: bool,
+        amount_lamports: u64,
+    ) -> Result<()> {
+        require!(!ctx.accounts.market_state.resolved, SolSusError::MarketAlreadyResolved);
+        // Bets close when lock_game runs, before the Imposter is picked or any play happens.
+        require!(ctx.accounts.game_state.status == GameStatus::Created, SolSusError::BettingClosed);
+        require!(amount_lamports > 0, SolSusError::ZeroAmount);
+        check_ticket_signer(&ctx.accounts.signer, ctx.accounts.ticket.owner, &ctx.accounts.session_token)?;
+
+        let t = &mut ctx.accounts.ticket;
+        t.balance = t.balance.checked_sub(amount_lamports).ok_or(SolSusError::InsufficientBalance)?;
+        let pos = match t.positions[..t.count as usize].iter().position(|p| p.market_index == market_index) {
+            Some(i) => i,
+            None => {
+                require!((t.count as usize) < MAX_POSITIONS, SolSusError::TooManyPositions);
+                let i = t.count as usize;
+                t.positions[i] = Position { market_index, yes: 0, no: 0 };
+                t.count += 1;
+                i
+            }
+        };
+        let p = &mut t.positions[pos];
+        let m = &mut ctx.accounts.market_state;
         if yes {
-            market.yes_pool += amount_lamports;
-            record.yes_amount += amount_lamports;
+            p.yes = p.yes.checked_add(amount_lamports).ok_or(SolSusError::Overflow)?;
+            m.yes_pool = m.yes_pool.checked_add(amount_lamports).ok_or(SolSusError::Overflow)?;
         } else {
-            market.no_pool += amount_lamports;
-            record.no_amount += amount_lamports;
+            p.no = p.no.checked_add(amount_lamports).ok_or(SolSusError::Overflow)?;
+            m.no_pool = m.no_pool.checked_add(amount_lamports).ok_or(SolSusError::Overflow)?;
         }
+        // Custody: the stake moves into the market account, so payouts are backed by real lamports.
+        move_lamports(&ctx.accounts.ticket.to_account_info(), &ctx.accounts.market_state.to_account_info(), amount_lamports)?;
         emit!(BetPlaced {
-            game_id: market.game_id,
-            market_index: market.market_index,
+            game_id: ctx.accounts.market_state.game_id,
+            market_index,
             yes,
             amount_lamports,
-            bettor: ctx.accounts.bettor.key(),
+            bettor: ctx.accounts.ticket.owner,
         });
         Ok(())
     }
@@ -208,40 +430,52 @@ pub mod solsus_solana {
         imposter_colour: String,
         winner: String,
         outcomes: Vec<bool>,
+        replay_hash: [u8; 32],
     ) -> Result<()> {
         let gs = &mut ctx.accounts.game_state;
         require!(gs.status == GameStatus::Running, SolSusError::GameNotRunning);
         require!(gs.resolver == ctx.accounts.authority.key(), SolSusError::NotResolver);
+        // The reported Imposter must be the one VRF picked; the resolver cannot substitute another.
+        require!(
+            gs.imposter_index != NO_IMPOSTER
+                && gs.agent_colours.get(gs.imposter_index as usize) == Some(&imposter_colour),
+            SolSusError::ImposterMismatch
+        );
         gs.status = GameStatus::Finished;
         gs.imposter_colour = imposter_colour.clone();
         gs.winner = winner.clone();
-        emit!(GameFinished { game_id, imposter_colour, winner, outcomes });
+        // The replay hash is the SHA-256 of the match event log (src/chain/replay.ts), so the
+        // value on chain can be re-derived from the downloaded replay.
+        gs.game_hash = replay_hash;
+        emit!(GameFinished { game_id, imposter_colour, winner, outcomes, replay_hash });
         Ok(())
     }
 
-    /// ER: schedule commit + undelegate of the GameState (and every market PDA passed as
-    /// remaining accounts) back to the base layer. Call AFTER `finish_game` confirms on the ER.
+    /// ER: schedule commit + undelegate of the GameState (plus any markets or tickets passed as
+    /// remaining accounts) back to the base layer. Call after `finish_game` (or `cancel_game`), after
+    /// the markets are resolved on the rollup and, for big games, after settle_accounts moved the
+    /// tickets and markets back in transaction-sized chunks.
     pub fn commit_and_undelegate_game<'info>(
         ctx: Context<'info, CommitGame<'info>>,
     ) -> Result<()> {
-        require!(
-            ctx.accounts.game_state.status == GameStatus::Finished,
-            SolSusError::WrongStatus
-        );
+        let status = ctx.accounts.game_state.status;
+        require!(status == GameStatus::Finished || status == GameStatus::Cancelled, SolSusError::WrongStatus);
         require!(
             ctx.accounts.game_state.resolver == ctx.accounts.payer.key(),
             SolSusError::NotResolver
         );
         ctx.accounts.game_state.exit(&crate::ID)?;
-        let game_info = ctx.accounts.game_state.to_account_info();
-        let mut infos = vec![&game_info];
-        for a in ctx.remaining_accounts.iter() {
-            infos.push(a);
-        }
-        let payer = ctx.accounts.payer.to_account_info();
-        let magic_ctx = ctx.accounts.magic_context.to_account_info();
-        let magic_prog = ctx.accounts.magic_program.to_account_info();
-        commit_and_undelegate_accounts(&payer, infos, &magic_ctx, &magic_prog, None)?;
+        // Game + markets + tickets in one intent: lamports that moved between them on the rollup
+        // net out in the same settlement.
+        let mut infos = vec![ctx.accounts.game_state.to_account_info()];
+        infos.extend(ctx.remaining_accounts.iter().cloned());
+        MagicIntentBundleBuilder::new(
+            ctx.accounts.payer.to_account_info(),
+            ctx.accounts.magic_context.to_account_info(),
+            ctx.accounts.magic_program.to_account_info(),
+        )
+        .commit_and_undelegate(&infos)
+        .build_and_invoke()?;
         Ok(())
     }
 
@@ -255,6 +489,7 @@ pub mod solsus_solana {
     ) -> Result<()> {
         let gs = &ctx.accounts.game_state;
         require!(gs.status == GameStatus::Finished, SolSusError::WrongStatus);
+        require!(gs.resolver == ctx.accounts.authority.key(), SolSusError::NotResolver);
         let m = &mut ctx.accounts.market_state;
         require!(!m.resolved, SolSusError::MarketAlreadyResolved);
         m.resolved = true;
@@ -262,39 +497,94 @@ pub mod solsus_solana {
         Ok(())
     }
 
-    /// Spectator claims SOL payout for a resolved market.
-    /// Replaces: PredictionMarket.claim(marketId)
-    pub fn claim_reward(
-        ctx: Context<ClaimReward>,
-        _game_id: u64,
-        _market_index: u8,
-    ) -> Result<()> {
-        let market = &mut ctx.accounts.market_state;
-        require!(market.resolved, SolSusError::MarketNotResolved);
-        let record = &mut ctx.accounts.bet_record;
-        require!(!record.claimed, SolSusError::AlreadyClaimed);
+    /// Cancel a game that will not finish: the resolver at any time, anyone CANCEL_AFTER_SECS after
+    /// it was created. Every stake is then refunded at face value by claim_ticket.
+    pub fn cancel_game(ctx: Context<CancelGame>, game_id: u64) -> Result<()> {
+        let gs = &mut ctx.accounts.game_state;
+        require!(gs.status != GameStatus::Finished && gs.status != GameStatus::Cancelled, SolSusError::WrongStatus);
+        let now = Clock::get()?.unix_timestamp;
+        require!(
+            gs.resolver == ctx.accounts.caller.key() || now >= gs.created_at.saturating_add(CANCEL_AFTER_SECS),
+            SolSusError::NotResolver
+        );
+        gs.status = GameStatus::Cancelled;
+        emit!(GameCancelled { game_id });
+        Ok(())
+    }
 
-        let total_pool = market.yes_pool + market.no_pool;
-        let winning_pool = if market.outcome { market.yes_pool } else { market.no_pool };
-        require!(winning_pool > 0, SolSusError::EmptyPool);
+    /// Rollup: commit + undelegate tickets and markets of a game that is over, passed as writable
+    /// remaining accounts, so they can be claimed on the base layer. Permissionless: it only moves
+    /// this game's own accounts back. The server settles every ticket and market in chunks before
+    /// committing the game; bettors can call it for their own ticket as a fallback.
+    pub fn settle_accounts<'info>(ctx: Context<'info, SettleAccounts<'info>>, game_id: u64) -> Result<()> {
+        let status = ctx.accounts.game_state.status;
+        require!(status == GameStatus::Finished || status == GameStatus::Cancelled, SolSusError::WrongStatus);
+        require!(!ctx.remaining_accounts.is_empty(), SolSusError::WrongMarketAccounts);
+        for info in ctx.remaining_accounts.iter() {
+            require_keys_eq!(*info.owner, crate::ID, ErrorCode::AccountOwnedByWrongProgram);
+            let data = info.try_borrow_data()?;
+            let of_game = if data.starts_with(Ticket::DISCRIMINATOR) {
+                Ticket::try_deserialize(&mut &data[..])?.game_id == game_id
+            } else if data.starts_with(MarketState::DISCRIMINATOR) {
+                MarketState::try_deserialize(&mut &data[..])?.game_id == game_id
+            } else {
+                false
+            };
+            require!(of_game, SolSusError::WrongMarketAccounts);
+        }
+        let infos: Vec<AccountInfo<'info>> = ctx.remaining_accounts.to_vec();
+        MagicIntentBundleBuilder::new(
+            ctx.accounts.payer.to_account_info(),
+            ctx.accounts.magic_context.to_account_info(),
+            ctx.accounts.magic_program.to_account_info(),
+        )
+        .commit_and_undelegate(&infos)
+        .build_and_invoke()?;
+        Ok(())
+    }
 
-        let user_bet = if market.outcome { record.yes_amount } else { record.no_amount };
-        require!(user_bet > 0, SolSusError::NoBetOnWinningSide);
-
-        let payout = (user_bet as u128)
-            .checked_mul(total_pool as u128).unwrap()
-            .checked_div(winning_pool as u128).unwrap() as u64;
-
-        record.claimed = true;
-        **market.to_account_info().try_borrow_mut_lamports()? -= payout;
-        **ctx.accounts.bettor.to_account_info().try_borrow_mut_lamports()? += payout;
-
-        emit!(RewardClaimed {
-            game_id: market.game_id,
-            market_index: market.market_index,
-            bettor: ctx.accounts.bettor.key(),
-            payout,
-        });
+    /// Base layer: pay out a ticket and close it to its owner. Pass the market of every position,
+    /// in position order, as writable remaining accounts. Permissionless; funds only go to the owner.
+    ///  - resolved market: winners get stake × total pool / winning pool; if nobody backed the
+    ///    winning side, everyone gets their stake back
+    ///  - unresolved market, or a cancelled game: stake back at face value (the pools shrink by the
+    ///    refund, so a later resolution still pays the remaining bettors in full)
+    pub fn claim_ticket<'info>(ctx: Context<'info, ClaimTicket<'info>>, game_id: u64) -> Result<()> {
+        let status = ctx.accounts.game_state.status;
+        require!(status == GameStatus::Finished || status == GameStatus::Cancelled, SolSusError::WrongStatus);
+        let t = &ctx.accounts.ticket;
+        require!(ctx.remaining_accounts.len() == t.count as usize, SolSusError::WrongMarketAccounts);
+        let mut total: u64 = 0;
+        for (i, info) in ctx.remaining_accounts.iter().enumerate() {
+            let p = t.positions[i];
+            let (expected, _) = Pubkey::find_program_address(
+                &[b"market", game_id.to_le_bytes().as_ref(), &[p.market_index]],
+                &crate::ID,
+            );
+            require_keys_eq!(info.key(), expected, SolSusError::WrongMarketAccounts);
+            let mut m: Account<MarketState> = Account::try_from(info)?;
+            let payout = if status == GameStatus::Finished && m.resolved {
+                let winning_pool = if m.outcome { m.yes_pool } else { m.no_pool };
+                if winning_pool == 0 {
+                    p.yes.checked_add(p.no).ok_or(SolSusError::Overflow)?
+                } else {
+                    let stake = if m.outcome { p.yes } else { p.no };
+                    let total_pool = m.yes_pool.checked_add(m.no_pool).ok_or(SolSusError::Overflow)?;
+                    ((stake as u128) * (total_pool as u128) / (winning_pool as u128)) as u64
+                }
+            } else {
+                m.yes_pool = m.yes_pool.checked_sub(p.yes).ok_or(SolSusError::Overflow)?;
+                m.no_pool = m.no_pool.checked_sub(p.no).ok_or(SolSusError::Overflow)?;
+                p.yes.checked_add(p.no).ok_or(SolSusError::Overflow)?
+            };
+            m.exit(&crate::ID)?;
+            if payout > 0 {
+                move_lamports(info, &ctx.accounts.ticket.to_account_info(), payout)?;
+            }
+            total = total.checked_add(payout).ok_or(SolSusError::Overflow)?;
+        }
+        emit!(TicketClaimed { game_id, owner: ctx.accounts.ticket.owner, payout: total, refund: ctx.accounts.ticket.balance });
+        // `close = owner` sends everything left (payouts + unspent balance + rent) to the owner.
         Ok(())
     }
 
@@ -746,9 +1036,17 @@ pub struct AgentStats {
     pub colour: String,         // 4 + 32
     pub games_played: u64,
     pub wins: u64,
+    pub authority: Pubkey,      // who may update this record
     pub bump: u8,
 }
-impl AgentStats { pub const LEN: usize = 8 + 4 + 32 + 8 + 8 + 1; }
+impl AgentStats { pub const LEN: usize = 8 + 4 + 32 + 8 + 8 + 32 + 1; }
+
+#[account]
+pub struct Config {
+    pub admin: Pubkey,
+    pub bump: u8,
+}
+impl Config { pub const LEN: usize = 8 + 32 + 1; }
 
 #[account]
 #[derive(Default)]
@@ -762,11 +1060,20 @@ pub struct GameState {
     pub winner: String,
     pub tick_count: u64,
     pub bump: u8,
+    /// Index into agent_colours chosen by MagicBlock VRF after betting closed; NO_IMPOSTER until then.
+    pub imposter_index: u8,
+    /// The VRF output the Imposter was derived from, kept for audit.
+    pub vrf_randomness: [u8; 32],
+    /// MagicBlock validator the game, its markets and its tickets are delegated to (default = any).
+    pub er_validator: Pubkey,
+    /// unix time of create_game; cancel_game is permissionless CANCEL_AFTER_SECS later.
+    pub created_at: i64,
 }
 impl GameState {
     // discriminator(8) + game_id(8) + game_hash(32) + status(1) + resolver(32)
     // + vec(4 + 10*(4+32)) + imposter(4+32) + winner(4+32) + tick(8) + bump(1)
-    pub const LEN: usize = 8 + 8 + 32 + 1 + 32 + (4 + 10 * 36) + 36 + 36 + 8 + 1;
+    // + imposter_index(1) + vrf_randomness(32) + er_validator(32) + created_at(8)
+    pub const LEN: usize = 8 + 8 + 32 + 1 + 32 + (4 + 10 * 36) + 36 + 36 + 8 + 1 + 1 + 32 + 32 + 8;
 }
 
 #[account]
@@ -784,16 +1091,30 @@ pub struct MarketState {
 }
 impl MarketState { pub const LEN: usize = 8 + 8 + 1 + (4 + 128) + 8 + 8 + 1 + 1 + 32 + 1; }
 
+/// One market position inside a ticket.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Position {
+    pub market_index: u8,
+    pub yes: u64,
+    pub no: u64,
+}
+
+/// A bettor's deposit for one game (seeds ["ticket", game_id, owner]). Funded on the base layer,
+/// delegated to the game's rollup validator, spent by place_bet, paid out by claim_ticket.
 #[account]
 #[derive(Default)]
-pub struct BetRecord {
-    pub bettor: Pubkey,
-    pub yes_amount: u64,
-    pub no_amount: u64,
-    pub claimed: bool,
+pub struct Ticket {
+    pub game_id: u64,
+    pub owner: Pubkey,
+    /// Lamports deposited and not yet staked (the account also holds its rent).
+    pub balance: u64,
+    /// Total ever deposited, for display.
+    pub deposited: u64,
+    pub count: u8,
+    pub positions: [Position; MAX_POSITIONS],
     pub bump: u8,
 }
-impl BetRecord { pub const LEN: usize = 8 + 32 + 8 + 8 + 1 + 1; }
+impl Ticket { pub const LEN: usize = 8 + 8 + 32 + 8 + 8 + 1 + MAX_POSITIONS * 17 + 1; }
 
 // AgentTokenState: port of PersistentAgentToken metadata+stats. The SPL mint
 // (seeds ["agent_mint", colour]) has mint/freeze authority = this PDA; the
@@ -858,16 +1179,41 @@ impl PrizeClaim { pub const LEN: usize = 8 + 32 + 32 + 8 + 1; }
 // ─────────────────────────────────────────────────────────────
 
 #[derive(Accounts)]
+pub struct InitializeConfig<'info> {
+    #[account(init, payer = authority, space = Config::LEN, seeds = [b"config"], bump)]
+    pub config: Account<'info, Config>,
+    #[account(mut)]
+    pub authority: Signer<'info>,
+    #[account(constraint = program.programdata_address()? == Some(program_data.key()) @ SolSusError::NotAdmin)]
+    pub program: Program<'info, crate::program::SolsusSolana>,
+    #[account(constraint = program_data.upgrade_authority_address == Some(authority.key()) @ SolSusError::NotAdmin)]
+    pub program_data: Account<'info, ProgramData>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct SetAdmin<'info> {
+    #[account(mut, seeds = [b"config"], bump = config.bump, has_one = admin @ SolSusError::NotAdmin)]
+    pub config: Account<'info, Config>,
+    pub admin: Signer<'info>,
+}
+
+#[derive(Accounts)]
 #[instruction(colour: String)]
 pub struct RegisterAgent<'info> {
     #[account(
-        init, payer = authority, space = AgentStats::LEN,
+        init_if_needed, payer = authority, space = AgentStats::LEN,
         seeds = [b"agent", colour.as_bytes()], bump
     )]
     pub agent_stats: Account<'info, AgentStats>,
     #[account(mut)]
     pub authority: Signer<'info>,
     pub system_program: Program<'info, System>,
+    #[account(
+        seeds = [b"config"], bump = config.bump,
+        constraint = config.admin == authority.key() @ SolSusError::NotAdmin
+    )]
+    pub config: Account<'info, Config>,
 }
 
 #[derive(Accounts)]
@@ -889,6 +1235,11 @@ pub struct CreateGame<'info> {
     #[account(mut)]
     pub authority: Signer<'info>,
     pub system_program: Program<'info, System>,
+    #[account(
+        seeds = [b"config"], bump = config.bump,
+        constraint = config.admin == authority.key() @ SolSusError::NotAdmin
+    )]
+    pub config: Account<'info, Config>,
 }
 
 /// SDK 0.16.2: #[delegate] is a STRUCT-LEVEL macro.
@@ -900,18 +1251,38 @@ pub struct CreateGame<'info> {
 #[derive(Accounts)]
 #[instruction(game_id: u64)]
 pub struct DelegateGame<'info> {
+    /// CHECK: GameState PDA (seeds checked here, contents checked in the handler before delegating)
     #[account(mut, del, seeds = [b"game", game_id.to_le_bytes().as_ref()], bump)]
-    pub game_state: Account<'info, GameState>,
+    pub game_state: UncheckedAccount<'info>,
     #[account(mut)]
     pub payer: Signer<'info>,
 }
 
+#[vrf]
 #[derive(Accounts)]
 #[instruction(game_id: u64)]
-pub struct UpdateGameState<'info> {
+pub struct LockGame<'info> {
+    #[account(mut)]
+    pub payer: Signer<'info>,
     #[account(mut, seeds = [b"game", game_id.to_le_bytes().as_ref()], bump = game_state.bump)]
     pub game_state: Account<'info, GameState>,
-    pub resolver: Signer<'info>,
+    /// CHECK: MagicBlock VRF oracle queue (base layer or the delegated ephemeral queue)
+    #[account(
+        mut,
+        constraint = oracle_queue.key() == vrf_sdk::consts::DEFAULT_QUEUE
+            || oracle_queue.key() == vrf_sdk::consts::DEFAULT_EPHEMERAL_QUEUE
+            || oracle_queue.key() == vrf_sdk::consts::DEFAULT_TEST_QUEUE
+            || oracle_queue.key() == vrf_sdk::consts::DEFAULT_EPHEMERAL_TEST_QUEUE
+            @ SolSusError::WrongOracleQueue
+    )]
+    pub oracle_queue: UncheckedAccount<'info>,
+}
+
+#[vrf_callback]
+#[derive(Accounts)]
+pub struct CallbackPickImposter<'info> {
+    #[account(mut)]
+    pub game_state: Account<'info, GameState>,
 }
 
 #[derive(Accounts)]
@@ -933,6 +1304,8 @@ pub struct CreateMarket<'info> {
     #[account(mut)]
     pub authority: Signer<'info>,
     pub system_program: Program<'info, System>,
+    #[account(seeds = [b"config"], bump = config.bump)]
+    pub config: Account<'info, Config>,
 }
 
 /// Same pattern: #[delegate] on the struct, `del` in the field's account constraint.
@@ -940,10 +1313,44 @@ pub struct CreateMarket<'info> {
 #[derive(Accounts)]
 #[instruction(game_id: u64, market_index: u8)]
 pub struct DelegateMarket<'info> {
+    /// CHECK: MarketState PDA (seeds checked here, contents checked in the handler before delegating)
     #[account(mut, del, seeds = [b"market", game_id.to_le_bytes().as_ref(), &[market_index]], bump)]
-    pub market_state: Account<'info, MarketState>,
+    pub market_state: UncheckedAccount<'info>,
     #[account(mut)]
     pub payer: Signer<'info>,
+    /// CHECK: the game PDA (address checked); read for its pinned validator, whoever owns it
+    #[account(seeds = [b"game", game_id.to_le_bytes().as_ref()], bump)]
+    pub game_state: UncheckedAccount<'info>,
+}
+
+#[derive(Accounts)]
+#[instruction(game_id: u64)]
+pub struct OpenTicket<'info> {
+    #[account(
+        init_if_needed, payer = owner, space = Ticket::LEN,
+        seeds = [b"ticket", game_id.to_le_bytes().as_ref(), owner.key().as_ref()], bump
+    )]
+    pub ticket: Account<'info, Ticket>,
+    #[account(mut)]
+    pub owner: Signer<'info>,
+    /// CHECK: the game PDA (address checked); read whoever owns it (it may be on the rollup)
+    #[account(seeds = [b"game", game_id.to_le_bytes().as_ref()], bump)]
+    pub game_state: UncheckedAccount<'info>,
+    pub system_program: Program<'info, System>,
+}
+
+#[delegate]
+#[derive(Accounts)]
+#[instruction(game_id: u64)]
+pub struct DelegateTicket<'info> {
+    /// CHECK: Ticket PDA of the payer (seeds checked here, contents checked in the handler)
+    #[account(mut, del, seeds = [b"ticket", game_id.to_le_bytes().as_ref(), payer.key().as_ref()], bump)]
+    pub ticket: UncheckedAccount<'info>,
+    #[account(mut)]
+    pub payer: Signer<'info>,
+    /// CHECK: the game PDA (address checked); read for its pinned validator, whoever owns it
+    #[account(seeds = [b"game", game_id.to_le_bytes().as_ref()], bump)]
+    pub game_state: UncheckedAccount<'info>,
 }
 
 #[derive(Accounts)]
@@ -956,16 +1363,18 @@ pub struct PlaceBet<'info> {
     )]
     pub market_state: Account<'info, MarketState>,
     #[account(
-        init_if_needed,
-        payer = bettor,
-        space = BetRecord::LEN,
-        seeds = [b"bet", market_state.key().as_ref(), bettor.key().as_ref()],
-        bump
+        mut,
+        seeds = [b"ticket", game_id.to_le_bytes().as_ref(), ticket.owner.as_ref()],
+        bump = ticket.bump
     )]
-    pub bet_record: Account<'info, BetRecord>,
-    #[account(mut)]
-    pub bettor: Signer<'info>,
-    pub system_program: Program<'info, System>,
+    pub ticket: Account<'info, Ticket>,
+    /// The ticket owner, or a session key of theirs (then `session_token` is required).
+    pub signer: Signer<'info>,
+    /// Read-only: bets are accepted only while the game is Created (before lock_game).
+    #[account(seeds = [b"game", game_id.to_le_bytes().as_ref()], bump = game_state.bump)]
+    pub game_state: Account<'info, GameState>,
+    /// MagicBlock session token (gpl_session SessionTokenV2) when a session key signs.
+    pub session_token: Option<Account<'info, SessionTokenV2>>,
 }
 
 #[derive(Accounts)]
@@ -1000,23 +1409,39 @@ pub struct ResolveMarketBase<'info> {
 }
 
 #[derive(Accounts)]
-#[instruction(game_id: u64, market_index: u8)]
-pub struct ClaimReward<'info> {
-    #[account(
-        mut,
-        seeds = [b"market", game_id.to_le_bytes().as_ref(), &[market_index]],
-        bump = market_state.bump
-    )]
-    pub market_state: Account<'info, MarketState>,
-    #[account(
-        mut,
-        seeds = [b"bet", market_state.key().as_ref(), bettor.key().as_ref()],
-        bump = bet_record.bump,
-        has_one = bettor
-    )]
-    pub bet_record: Account<'info, BetRecord>,
+#[instruction(game_id: u64)]
+pub struct CancelGame<'info> {
+    #[account(mut, seeds = [b"game", game_id.to_le_bytes().as_ref()], bump = game_state.bump)]
+    pub game_state: Account<'info, GameState>,
+    pub caller: Signer<'info>,
+}
+
+#[commit]
+#[derive(Accounts)]
+#[instruction(game_id: u64)]
+pub struct SettleAccounts<'info> {
     #[account(mut)]
-    pub bettor: Signer<'info>,
+    pub payer: Signer<'info>,
+    #[account(seeds = [b"game", game_id.to_le_bytes().as_ref()], bump = game_state.bump)]
+    pub game_state: Account<'info, GameState>,
+}
+
+#[derive(Accounts)]
+#[instruction(game_id: u64)]
+pub struct ClaimTicket<'info> {
+    #[account(seeds = [b"game", game_id.to_le_bytes().as_ref()], bump = game_state.bump)]
+    pub game_state: Account<'info, GameState>,
+    #[account(
+        mut,
+        close = owner,
+        seeds = [b"ticket", game_id.to_le_bytes().as_ref(), owner.key().as_ref()],
+        bump = ticket.bump,
+        has_one = owner @ SolSusError::NotTicketOwner
+    )]
+    pub ticket: Account<'info, Ticket>,
+    /// CHECK: receives the payout; must be the ticket owner (has_one above)
+    #[account(mut)]
+    pub owner: UncheckedAccount<'info>,
 }
 
 #[derive(Accounts)]
@@ -1074,6 +1499,11 @@ pub struct CreateAgentToken<'info> {
     pub token_program: Program<'info, Token>,
     pub associated_token_program: Program<'info, AssociatedToken>,
     pub system_program: Program<'info, System>,
+    #[account(
+        seeds = [b"config"], bump = config.bump,
+        constraint = config.admin == authority.key() @ SolSusError::NotAdmin
+    )]
+    pub config: Account<'info, Config>,
 }
 
 #[derive(Accounts)]
@@ -1181,6 +1611,11 @@ pub struct CreatePrizePool<'info> {
     #[account(mut)]
     pub authority: Signer<'info>,
     pub system_program: Program<'info, System>,
+    #[account(
+        seeds = [b"config"], bump = config.bump,
+        constraint = config.admin == authority.key() @ SolSusError::NotAdmin
+    )]
+    pub config: Account<'info, Config>,
 }
 
 #[derive(Accounts)]
@@ -1200,7 +1635,8 @@ pub struct DepositPrize<'info> {
 #[instruction(game_id: u64, colour: String, percentage: u8)]
 pub struct CreateTokenReward<'info> {
     #[account(
-        seeds = [b"prize_pool", game_id.to_le_bytes().as_ref()], bump = prize_pool.bump
+        seeds = [b"prize_pool", game_id.to_le_bytes().as_ref()], bump = prize_pool.bump,
+        has_one = authority
     )]
     pub prize_pool: Account<'info, PrizePool>,
     #[account(
@@ -1282,32 +1718,40 @@ pub struct ClaimPlatformFee<'info> {
 //  ENUMS
 // ─────────────────────────────────────────────────────────────
 
-#[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq, Default)]
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum GameStatus {
     #[default]
     Created,
     Running,
     Finished,
+    /// Betting closed, waiting for the VRF callback to pick the Imposter (appended to keep indices).
+    Locked,
+    /// Will not finish; every stake is refunded at face value.
+    Cancelled,
 }
 
 // ─────────────────────────────────────────────────────────────
 //  EVENTS
 // ─────────────────────────────────────────────────────────────
 
+#[event] pub struct AdminChanged   { pub admin: Pubkey }
+#[event] pub struct BettingLocked  { pub game_id: u64 }
+#[event] pub struct TicketFunded   { pub game_id: u64, pub owner: Pubkey, pub amount_lamports: u64, pub balance: u64 }
+#[event] pub struct TicketClaimed  { pub game_id: u64, pub owner: Pubkey, pub payout: u64, pub refund: u64 }
+#[event] pub struct GameCancelled  { pub game_id: u64 }
+#[event] pub struct ImposterPicked { pub game_id: u64, pub imposter_index: u8, pub imposter: String }
 #[event] pub struct AgentCreated   { pub colour: String, pub authority: Pubkey }
 #[event] pub struct AgentUpdated   { pub colour: String, pub won: bool }
 #[event] pub struct GameCreated    { pub game_id: u64,   pub game_hash: [u8; 32] }
 #[event] pub struct GameFinished   {
     pub game_id: u64, pub imposter_colour: String,
-    pub winner: String, pub outcomes: Vec<bool>,
+    pub winner: String, pub outcomes: Vec<bool>, pub replay_hash: [u8; 32],
 }
+#[event] pub struct MarketResolved { pub game_id: u64, pub market_index: u8, pub outcome: bool }
 #[event] pub struct MarketCreated  { pub game_id: u64, pub market_index: u8, pub question: String }
 #[event] pub struct BetPlaced      {
     pub game_id: u64, pub market_index: u8,
     pub yes: bool, pub amount_lamports: u64, pub bettor: Pubkey,
-}
-#[event] pub struct RewardClaimed  {
-    pub game_id: u64, pub market_index: u8, pub bettor: Pubkey, pub payout: u64,
 }
 #[event] pub struct GameTickEvent  {
     pub game_id: u64, pub tick: u64,
@@ -1353,4 +1797,15 @@ pub enum SolSusError {
     #[msg("No agent tokens held")]         NoAgentTokens,
     #[msg("Invalid token state account")]  NotWritableTokenState,
     #[msg("Arithmetic overflow")]           Overflow,
+    #[msg("Caller does not own this agent record")] NotAgentAuthority,
+    #[msg("Caller is not the admin")]      NotAdmin,
+    #[msg("Betting is closed for this game")] BettingClosed,
+    #[msg("Imposter does not match the VRF pick")] ImposterMismatch,
+    #[msg("Game has no agents")]           NoAgents,
+    #[msg("Not a MagicBlock VRF oracle queue")] WrongOracleQueue,
+    #[msg("Signer is not the ticket owner")] NotTicketOwner,
+    #[msg("Session token is not valid for this ticket")] InvalidSession,
+    #[msg("Not enough balance on the ticket")] InsufficientBalance,
+    #[msg("Ticket already has the maximum number of positions")] TooManyPositions,
+    #[msg("Market accounts do not match the ticket positions")] WrongMarketAccounts,
 }

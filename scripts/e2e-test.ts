@@ -1,10 +1,15 @@
 // End-to-end on-chain test against the deployed program (devnet).
 // Exercises: agent-token create/buy/sell + trading lock, prize pool
 // create/deposit/distribute/claim/platform-fee, and market create/update/
-// bet/delete. Uses a fresh keypair funded with 1 SOL from a funded devnet
+// delete, betting tickets (open/bet/session-key bet/lock/VRF/finish/claim)
+// and the cancel-and-refund path. Uses a fresh keypair funded with 1 SOL from a funded devnet
 // wallet (the devnet RPC faucet is closed): set SOLANA_KEYPAIR_PATH (or
 // E2E_FUNDER_KEYPAIR) to a keypair JSON with devnet SOL, e.g. the deploy
 // wallet at ~/.config/solana/id.json (WSL path is auto-detected).
+// Creating agent tokens, prize pools and server markets is admin-only, so
+// when the funder is the Config admin the test runs as the funder itself
+// and also checks that a non-admin key is rejected. Otherwise the
+// admin-only steps fail with NotAdmin (run scripts/init-config.ts first).
 // Run: npm run test:e2e
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -15,8 +20,13 @@ import {
   claimPrizeRewardIx, createAgentTokenIx, createMarketIx, createPrizePoolIx, createTokenRewardIx, decodeAgentToken,
   decodeMarket, decodePrizePool, decodeTokenReward, deleteMarketIx, depositPrizeIx,
   distributePrizeRewardsIx, marketPda, prizeClaimPda, prizePoolPda, sellAgentTokensIx,
-  setAgentTradingIx, tokenRewardPda, updateMarketIx, ataAddress, placeBetIx,
+  setAgentTradingIx, tokenRewardPda, updateMarketIx, ataAddress, fetchConfigAdmin, USER_MARKET_START,
 } from "../src/chain/program";
+import {
+  GAME_STATUS, NO_IMPOSTER, VRF_DEFAULT_QUEUE, decodeGameState, decodeTicket, gamePda, ixCancelGame, ixClaimTicket, ixCreateGame,
+  ixCreateSession, ixFinishGame, ixLockGame, ixOpenTicket, ixPlaceBet, ixResolveMarket, ixRevokeSession, ticketPda,
+} from "../src/chain/ix";
+import { randomBytes } from "node:crypto";
 
 const conn = new Connection(RPC_URL, "confirmed");
 const devnet = new Connection("https://api.devnet.solana.com", "confirmed");
@@ -38,14 +48,15 @@ function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`assert: ${msg}`);
 }
 
-async function send(kp: Keypair, ix: TransactionInstruction): Promise<string> {
+async function send(kp: Keypair, ix: TransactionInstruction, ...cosigners: Keypair[]): Promise<string> {
   const tx = new Transaction().add(ix);
   tx.feePayer = kp.publicKey;
   const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash();
   tx.recentBlockhash = blockhash;
-  tx.sign(kp);
+  tx.sign(kp, ...cosigners);
   const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: false });
-  await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
+  const res = await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
+  if (res.value.err) throw new Error(`transaction ${sig} failed: ${JSON.stringify(res.value.err)}`);
   return sig;
 }
 
@@ -60,26 +71,55 @@ async function expectFail(name: string, fn: () => Promise<unknown>) {
   }
 }
 
+function loadFunder(): Keypair | null {
+  const candidates = [
+    process.env.E2E_FUNDER_KEYPAIR,
+    process.env.SOLANA_KEYPAIR_PATH,
+    join(homedir(), ".config", "solana", "id.json"),
+    "\\\\wsl.localhost\\Ubuntu\\home\\mayur\\.config\\solana\\id.json",
+    "\\\\wsl$\\Ubuntu\\home\\mayur\\.config\\solana\\id.json",
+  ].filter(Boolean) as string[];
+  for (const p of candidates) {
+    try {
+      if (existsSync(p)) return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(p, "utf8"))));
+    } catch { /* try next */ }
+  }
+  return null;
+}
+
+async function transfer(from: Keypair, to: PublicKey, lamports: number) {
+  const tx = new Transaction().add(SystemProgram.transfer({ fromPubkey: from.publicKey, toPubkey: to, lamports }));
+  tx.feePayer = from.publicKey;
+  const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash();
+  tx.recentBlockhash = blockhash;
+  tx.sign(from);
+  const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: false });
+  await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
+}
+
 async function main() {
-  const kp = Keypair.generate();
+  const funder = loadFunder();
+  const configAdmin = await fetchConfigAdmin(conn).catch(() => null);
+  const funderIsAdmin = !!funder && !!configAdmin && configAdmin.equals(funder.publicKey);
+  // Admin-only instructions need the Config admin as signer, so run as the funder when it is the admin.
+  const kp = funderIsAdmin ? funder! : Keypair.generate();
   console.log(`program: ${PROGRAM_ID.toBase58()}`);
   console.log(`rpc:     ${RPC_URL}`);
-  console.log(`payer:   ${kp.publicKey.toBase58()}`);
+  console.log(`admin:   ${configAdmin ? configAdmin.toBase58() : "(config not initialised — run scripts/init-config.ts)"}`);
+  console.log(`payer:   ${kp.publicKey.toBase58()}${funderIsAdmin ? " (funder, is admin)" : ""}`);
+  if (!funderIsAdmin) console.log("  note: payer is not the Config admin, so admin-only steps will fail with NotAdmin");
 
-  await step("fund payer with 1 SOL from funded devnet wallet", async () => {
-    const candidates = [
-      process.env.E2E_FUNDER_KEYPAIR,
-      process.env.SOLANA_KEYPAIR_PATH,
-      join(homedir(), ".config", "solana", "id.json"),
-      "\\\\wsl.localhost\\Ubuntu\\home\\mayur\\.config\\solana\\id.json",
-      "\\\\wsl$\\Ubuntu\\home\\mayur\\.config\\solana\\id.json",
-    ].filter(Boolean) as string[];
-    let funder: Keypair | null = null;
-    for (const p of candidates) {
-      try {
-        if (existsSync(p)) { funder = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(p, "utf8")))); break; }
-      } catch { /* try next */ }
-    }
+  if (funderIsAdmin) {
+    const outsider = Keypair.generate();
+    await step("fund a non-admin key with 0.05 SOL", async () => transfer(funder!, outsider.publicKey, 50_000_000));
+    const probe = `X${Math.floor(1000 + Math.random() * 9000)}`;
+    await expectFail("non-admin create_agent_token", async () => send(outsider, await createAgentTokenIx(probe, "probe", 1_000n, outsider.publicKey)));
+    await expectFail("non-admin create_prize_pool", async () => send(outsider, await createPrizePoolIx(BigInt(Date.now()), outsider.publicKey, outsider.publicKey)));
+    await expectFail("non-admin create_market at a reserved index", async () =>
+      send(outsider, await createMarketIx(BigInt(Date.now()), 1, "squat?", outsider.publicKey)));
+  }
+
+  if (!funderIsAdmin) await step("fund payer with 1 SOL from funded devnet wallet", async () => {
     if (!funder) {
       // Last resort: RPC faucet (closed on devnet in 2026 — kept for other clusters).
       const sig = await devnet.requestAirdrop(kp.publicKey, 1_000_000_000);
@@ -88,13 +128,7 @@ async function main() {
       console.log(`  funder: ${funder.publicKey.toBase58()}`);
       const fbal = await conn.getBalance(funder.publicKey);
       assert(fbal > 1_100_000_000, `funder balance ${fbal} lamports too low (need >1.1 SOL)`);
-      const tx = new Transaction().add(SystemProgram.transfer({ fromPubkey: funder.publicKey, toPubkey: kp.publicKey, lamports: 1_000_000_000 }));
-      tx.feePayer = funder.publicKey;
-      const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash();
-      tx.recentBlockhash = blockhash;
-      tx.sign(funder);
-      const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: false });
-      await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
+      await transfer(funder, kp.publicKey, 1_000_000_000);
     }
     for (let i = 0; i < 30; i++) {
       const b = await conn.getBalance(kp.publicKey);
@@ -176,7 +210,7 @@ async function main() {
     assert(bal.value.amount === "6", `balance now ${bal.value.amount} == 6`);
   });
 
-  const mktIndex = Math.floor(Math.random() * 200);
+  const mktIndex = USER_MARKET_START + Math.floor(Math.random() * (256 - USER_MARKET_START)); // user range
   await step(`create_market #${mktIndex} (user YES/NO)`, async () => {
     await send(kp, await createMarketIx(gameId, mktIndex, "E2E: will Red be the imposter?", kp.publicKey));
     const info = await conn.getAccountInfo(marketPda(gameId, mktIndex));
@@ -191,10 +225,93 @@ async function main() {
     assert(m.question === "E2E updated: will Blue be ejected?", "question updated");
   });
 
-  await step("place_bet 0.001 SOL YES", async () => {
-    await send(kp, await placeBetIx(gameId, mktIndex, true, 1_000_000n, kp.publicKey));
+  // Bets need an open game: create one (admin) so this user market belongs to a real match.
+  await step(`create_game ${gameId} (admin)`, async () => {
+    await send(kp, ixCreateGame(kp.publicKey, Number(gameId), "00", ["Red", "Blue", "Green"]));
+    const gs = decodeGameState((await conn.getAccountInfo(gamePda(Number(gameId))))!.data);
+    assert(gs.status === "Created" && gs.imposterIndex === NO_IMPOSTER, "game open, no Imposter yet");
+  });
+
+  await step("open_ticket deposits 0.01 SOL for the game", async () => {
+    await send(kp, ixOpenTicket(kp.publicKey, gameId, 10_000_000n));
+    const t = decodeTicket((await conn.getAccountInfo(ticketPda(gameId, kp.publicKey)))!.data);
+    assert(t.balance === 10_000_000n && t.owner.equals(kp.publicKey), "ticket funded");
+  });
+
+  await step("place_bet 0.001 SOL YES from the ticket (wallet signs)", async () => {
+    await send(kp, ixPlaceBet(gameId, mktIndex, true, 1_000_000n, kp.publicKey));
     const m = decodeMarket((await conn.getAccountInfo(marketPda(gameId, mktIndex)))!.data);
     assert(m.yesPool === 1_000_000n, "yes pool credited");
+  });
+
+  // MagicBlock session key (gpl_session SessionTokenV2): a throwaway key bets for the wallet.
+  const sessionKey = Keypair.generate();
+  await step("create_session_v2 + place_bet 0.002 SOL NO signed by the session key", async () => {
+    await send(kp, ixCreateSession(sessionKey.publicKey, kp.publicKey, Math.floor(Date.now() / 1000) + 600, 5_000_000n), sessionKey);
+    await send(sessionKey, ixPlaceBet(gameId, mktIndex, false, 2_000_000n, kp.publicKey, sessionKey.publicKey));
+    const t = decodeTicket((await conn.getAccountInfo(ticketPda(gameId, kp.publicKey)))!.data);
+    assert(t.balance === 7_000_000n, `ticket balance ${t.balance} == 0.007 SOL`);
+    assert(t.positions[0]?.yes === 1_000_000n && t.positions[0]?.no === 2_000_000n, "position recorded for the owner");
+  });
+  await expectFail("place_bet with a random key and no session (NotTicketOwner)", async () => {
+    const rando = Keypair.generate();
+    await transfer(kp, rando.publicKey, 1_000_000);
+    return send(rando, ixPlaceBet(gameId, mktIndex, true, 1_000_000n, kp.publicKey, rando.publicKey, false));
+  });
+
+  await step("lock_game closes betting and requests VRF (base-layer queue)", async () => {
+    await send(kp, ixLockGame(kp.publicKey, Number(gameId), randomBytes(32), VRF_DEFAULT_QUEUE));
+    const gs = decodeGameState((await conn.getAccountInfo(gamePda(Number(gameId))))!.data);
+    assert(gs.status === "Locked" || gs.status === "Running", `game locked (status ${gs.status})`);
+  });
+  await expectFail("place_bet after lock (BettingClosed)", async () =>
+    send(sessionKey, ixPlaceBet(gameId, mktIndex, true, 1_000_000n, kp.publicKey, sessionKey.publicKey)));
+  let imposter = "";
+  await step("VRF callback picks the Imposter", async () => {
+    for (let i = 0; i < 60; i++) {
+      const gs = decodeGameState((await conn.getAccountInfo(gamePda(Number(gameId))))!.data);
+      if (gs.status === "Running" && gs.imposterIndex !== NO_IMPOSTER) {
+        imposter = gs.agentColours[gs.imposterIndex];
+        console.log(`  imposter: ${imposter} (index ${gs.imposterIndex}, status ${GAME_STATUS.indexOf(gs.status)})`);
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    throw new Error("no VRF callback within 60 s");
+  });
+
+  await step("finish_game + resolve the user market YES", async () => {
+    await send(kp, ixFinishGame(kp.publicKey, gameId, imposter, "CREW", [], "00".repeat(32)));
+    await send(kp, ixResolveMarket(kp.publicKey, gameId, mktIndex, true));
+    const m = decodeMarket((await conn.getAccountInfo(marketPda(gameId, mktIndex)))!.data);
+    assert(m.resolved && m.outcome, "market resolved YES");
+  });
+
+  await step("claim_ticket pays winnings + unbet balance and closes the ticket", async () => {
+    const before = await conn.getBalance(kp.publicKey);
+    await send(kp, ixClaimTicket(gameId, kp.publicKey, [mktIndex]));
+    assert((await conn.getAccountInfo(ticketPda(gameId, kp.publicKey))) === null, "ticket closed");
+    // only bettor in the market: wins the whole 0.003 SOL pool, plus 0.007 SOL unbet, plus ticket rent, minus the fee
+    const gained = (await conn.getBalance(kp.publicKey)) - before;
+    assert(gained > 10_000_000, `received ${gained} lamports (> 0.01 SOL)`);
+  });
+
+  await step("revoke_session_v2", async () => {
+    await send(kp, ixRevokeSession(sessionKey.publicKey, kp.publicKey));
+  });
+
+  // Cancel path: a game the resolver abandons refunds tickets at face value.
+  const cancelId = gameId + 1n;
+  await step(`cancel_game ${cancelId} refunds bets`, async () => {
+    await send(kp, ixCreateGame(kp.publicKey, Number(cancelId), "00", ["Red", "Blue"]));
+    await send(kp, await createMarketIx(cancelId, USER_MARKET_START, "E2E: cancelled market", kp.publicKey));
+    await send(kp, ixOpenTicket(kp.publicKey, cancelId, 3_000_000n));
+    await send(kp, ixPlaceBet(cancelId, USER_MARKET_START, true, 2_000_000n, kp.publicKey));
+    await send(kp, ixCancelGame(kp.publicKey, cancelId));
+    assert(decodeGameState((await conn.getAccountInfo(gamePda(cancelId)))!.data).status === "Cancelled", "game cancelled");
+    await send(kp, ixClaimTicket(cancelId, kp.publicKey, [USER_MARKET_START]));
+    const m = decodeMarket((await conn.getAccountInfo(marketPda(cancelId, USER_MARKET_START)))!.data);
+    assert(m.yesPool === 0n, "stake refunded from the market");
   });
 
   await step("delete_market blocked once bets exist", async () => {

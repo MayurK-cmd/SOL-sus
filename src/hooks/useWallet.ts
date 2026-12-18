@@ -1,5 +1,5 @@
 "use client";
-import { Connection, PublicKey, Transaction } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RPC_URL } from "~/chain/program";
 
@@ -285,18 +285,28 @@ export function useWallet() {
     try { window.localStorage.removeItem(STORAGE_KEY); } catch { /* noop */ }
   }, []);
 
-  const sendTx = useCallback(
-    async (...ixs: Transaction["instructions"]) => {
+  // Everything below signs through the active wallet; `conn` picks the layer the transaction is
+  // submitted to, so a bet can go to the rollup that owns a delegated market.
+  // `extraSigners` (e.g. a new session key) sign after the wallet, so a wallet that rewrites the
+  // transaction before signing cannot invalidate their signatures.
+  const sendVia = useCallback(
+    async (conn: Connection, ixs: Transaction["instructions"], extraSigners: Keypair[] = []) => {
       const a = active.current;
       if (!a) throw new Error("Connect a wallet first (Backpack, Solflare, Phantom or MetaMask)");
-      const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
+      const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash();
       const tx = new Transaction({ recentBlockhash: blockhash, feePayer: a.publicKey }).add(...ixs);
       const serialized = tx.serialize({ requireAllSignatures: false, verifySignatures: false });
+      const cosign = (raw: Uint8Array) => {
+        if (!extraSigners.length) return raw;
+        const t = Transaction.from(raw);
+        t.partialSign(...extraSigners);
+        return t.serialize();
+      };
 
       if (a.legacyProvider?.signTransaction) {
         const signed = await a.legacyProvider.signTransaction(tx);
-        const sig = await connection.sendRawTransaction(signed.serialize());
-        await connection.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
+        const sig = await conn.sendRawTransaction(cosign(signed.serialize()));
+        await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
         return sig;
       }
 
@@ -306,19 +316,40 @@ export function useWallet() {
       const sendFeat = w?.features?.["solana:signAndSendTransaction"];
       if (signFeat?.signTransaction) {
         const [out] = await signFeat.signTransaction({ transaction: serialized, account });
-        const sig = await connection.sendRawTransaction(out.signedTransaction);
-        await connection.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
+        const sig = await conn.sendRawTransaction(cosign(out.signedTransaction));
+        await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
         return sig;
       }
       if (sendFeat?.signAndSendTransaction) {
-        const [out] = await sendFeat.signAndSendTransaction({ transaction: serialized, account });
+        // send-only wallets: co-signers have to sign first
+        if (extraSigners.length) tx.partialSign(...extraSigners);
+        const [out] = await sendFeat.signAndSendTransaction({
+          transaction: extraSigners.length ? tx.serialize({ requireAllSignatures: false, verifySignatures: false }) : serialized,
+          account,
+        });
         const sig = typeof out.signature === "string" ? out.signature : encodeBase58(out.signature);
-        await connection.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
+        await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
         return sig;
       }
       throw new Error(`Wallet ${a.id} cannot sign Solana transactions`);
     },
     [connection],
+  );
+
+  const sendTx = useCallback(
+    (...ixs: Transaction["instructions"]) => sendVia(connection, ixs),
+    [sendVia, connection],
+  );
+
+  const sendTxOn = useCallback(
+    (conn: Connection, ...ixs: Transaction["instructions"]) => sendVia(conn, ixs),
+    [sendVia],
+  );
+
+  /** Like sendTxOn, with extra keypairs co-signing (used to create a session key). */
+  const sendTxWith = useCallback(
+    (conn: Connection, extraSigners: Keypair[], ...ixs: Transaction["instructions"]) => sendVia(conn, ixs, extraSigners),
+    [sendVia],
   );
 
   return {
@@ -330,6 +361,8 @@ export function useWallet() {
     connect,
     disconnect,
     sendTx,
+    sendTxOn,
+    sendTxWith,
     error,
   };
 }

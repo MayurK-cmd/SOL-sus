@@ -31,9 +31,25 @@ export function u64le(v: bigint | number): Uint8Array {
 export function marketPda(gameId: bigint | number, marketIndex: number): PublicKey {
   return PublicKey.findProgramAddressSync([enc.encode("market"), u64le(gameId), Uint8Array.of(marketIndex)], PROGRAM_ID)[0];
 }
-export function betPda(market: PublicKey, bettor: PublicKey): PublicKey {
-  return PublicKey.findProgramAddressSync([enc.encode("bet"), market.toBytes(), bettor.toBytes()], PROGRAM_ID)[0];
+/** Admin config PDA; must be passed to create_market, create_agent_token and create_prize_pool. */
+export function configPda(): PublicKey {
+  return PublicKey.findProgramAddressSync([enc.encode("config")], PROGRAM_ID)[0];
 }
+/** Admin key from the Config account, or null if the config has not been initialised. */
+export async function fetchConfigAdmin(connection: { getAccountInfo(k: PublicKey): Promise<{ data: Uint8Array } | null> }): Promise<PublicKey | null> {
+  const info = await connection.getAccountInfo(configPda());
+  if (!info || info.data.length < 8 + 32) return null;
+  return new PublicKey(info.data.slice(8, 40));
+}
+/** Market indices below this are reserved for the server; users create markets at this index or above. */
+export const USER_MARKET_START = 128;
+// Betting (tickets, session keys) lives in ./ix so the server, the tests and the page share one
+// builder per instruction.
+export {
+  ticketPda, sessionTokenPda, decodeTicket, ixOpenTicket, ixDelegateTicket, ixPlaceBet, ixSettleAccounts,
+  ixClaimTicket, ixCreateSession, ixRevokeSession, decodeGameState, gamePda, MAX_POSITIONS, SESSION_PROGRAM_ID,
+} from "./ix";
+export type { TicketView, TicketPosition, GameStateView } from "./ix";
 
 // ---- Borsh decoding ---------------------------------------------------------
 
@@ -68,12 +84,6 @@ export interface MarketState {
   outcome: boolean;
   creator: PublicKey;
 }
-export interface BetRecord {
-  bettor: PublicKey;
-  yesAmount: bigint;
-  noAmount: bigint;
-  claimed: boolean;
-}
 
 export function decodeMarket(data: Uint8Array): MarketState {
   const r = new Reader(data.slice(8));
@@ -88,50 +98,6 @@ export function decodeMarket(data: Uint8Array): MarketState {
   const creator = data.length - 8 - r.o >= 32 ? r.pk() : PublicKey.default;
   return { gameId, marketIndex, question, yesPool, noPool, resolved, outcome, creator };
 }
-export function decodeBet(data: Uint8Array): BetRecord {
-  const r = new Reader(data.slice(8));
-  return { bettor: r.pk(), yesAmount: r.u64(), noAmount: r.u64(), claimed: r.bool() };
-}
-
-// ---- Instructions -----------------------------------------------------------
-
-export async function placeBetIx(gameId: bigint, marketIndex: number, yes: boolean, lamports: bigint, bettor: PublicKey) {
-  const market = marketPda(gameId, marketIndex);
-  const data = new Uint8Array(8 + 8 + 1 + 1 + 8);
-  data.set(await ixDisc("place_bet"), 0);
-  data.set(u64le(gameId), 8);
-  data[16] = marketIndex;
-  data[17] = yes ? 1 : 0;
-  data.set(u64le(lamports), 18);
-  return new TransactionInstruction({
-    programId: PROGRAM_ID,
-    keys: [
-      { pubkey: market, isSigner: false, isWritable: true },
-      { pubkey: betPda(market, bettor), isSigner: false, isWritable: true },
-      { pubkey: bettor, isSigner: true, isWritable: true },
-      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
-    ],
-    data: Buffer.from(data),
-  });
-}
-
-export async function claimIx(gameId: bigint, marketIndex: number, bettor: PublicKey) {
-  const market = marketPda(gameId, marketIndex);
-  const data = new Uint8Array(8 + 8 + 1);
-  data.set(await ixDisc("claim_reward"), 0);
-  data.set(u64le(gameId), 8);
-  data[16] = marketIndex;
-  return new TransactionInstruction({
-    programId: PROGRAM_ID,
-    keys: [
-      { pubkey: market, isSigner: false, isWritable: true },
-      { pubkey: betPda(market, bettor), isSigner: false, isWritable: true },
-      { pubkey: bettor, isSigner: true, isWritable: true },
-    ],
-    data: Buffer.from(data),
-  });
-}
-
 // ---- Market CRUD / agent tokens / prize pool --------------------------------
 // Instruction/account layouts mirror contracts/solsus-solana/.../lib.rs.
 // Discriminators are sha256("global:<ix>") / sha256("account:<Type>")[:8].
@@ -220,6 +186,7 @@ export async function createMarketIx(gameId: bigint, marketIndex: number, questi
       meta(market, false, true),
       meta(creator, true, true),
       meta(SystemProgram.programId, false, false),
+      meta(configPda(), false, false),
     ],
     data: await ixData("create_market", u64le(gameId), u8arr(marketIndex), borshStr(question)),
   });
@@ -255,6 +222,7 @@ export async function createAgentTokenIx(colour: string, personality: string, pr
       meta(TOKEN_PROGRAM_ID, false, false),
       meta(ASSOCIATED_TOKEN_PROGRAM_ID, false, false),
       meta(SystemProgram.programId, false, false),
+      meta(configPda(), false, false),
     ],
     data: await ixData("create_agent_token", borshStr(colour), borshStr(personality), u64le(priceLamports)),
   });
@@ -327,7 +295,7 @@ export async function sellAgentTokensIx(colour: string, tokenAmount: bigint, sel
 export async function createPrizePoolIx(gameId: bigint, platformWallet: PublicKey, authority: PublicKey) {
   return new TransactionInstruction({
     programId: PROGRAM_ID,
-    keys: [meta(prizePoolPda(gameId), false, true), meta(authority, true, true), meta(SystemProgram.programId, false, false)],
+    keys: [meta(prizePoolPda(gameId), false, true), meta(authority, true, true), meta(SystemProgram.programId, false, false), meta(configPda(), false, false)],
     data: await ixData("create_prize_pool", u64le(gameId), platformWallet.toBytes()),
   });
 }

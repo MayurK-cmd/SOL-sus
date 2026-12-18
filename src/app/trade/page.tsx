@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   AgentTokenState, LAMPORTS_PER_SOL,PROGRAM_ID, PrizePoolState, accountDisc, agentTokenPda, ataAddress,
   buyAgentTokensIx, claimPlatformFeeIx, claimPrizeRewardIx, createAgentTokenIx, createPrizePoolIx, createTokenRewardIx,
-  decodeAgentToken, decodePrizePool, depositPrizeIx, distributePrizeRewardsIx, fmtSol,
+  decodeAgentToken, decodePrizePool, depositPrizeIx, distributePrizeRewardsIx, fetchConfigAdmin, fmtSol,
   prizePoolPda, sellAgentTokensIx, setAgentTokenPriceIx, setAgentTradingIx, tokenRewardPda,
   updateAgentTokenStatsIx,
 } from "~/chain/program";
@@ -45,6 +45,12 @@ export default function TradePage() {
   }, []);
 
   useEffect(() => { if (error) toast(error, "error"); }, [error, toast]);
+
+  // Creating agent tokens and prize pools is admin-only on-chain (Config PDA); hide those forms
+  // from everyone else instead of letting the transaction fail.
+  const [configAdmin, setConfigAdmin] = useState<PublicKey | null | undefined>(undefined);
+  useEffect(() => { fetchConfigAdmin(connection).then(setConfigAdmin).catch(() => setConfigAdmin(null)); }, [connection]);
+  const isConfigAdmin = !!publicKey && !!configAdmin && configAdmin.equals(publicKey);
 
   const fetchTokens = useCallback(async () => {
     try {
@@ -199,6 +205,7 @@ export default function TradePage() {
         <span style={{ marginLeft: 12, color: "#888" }}>Buy/sell agent tokens and fund win prize pools — all settled on Solana devnet.</span>
       </div>
 
+      {isConfigAdmin && (
       <div className="market-card" style={{ marginBottom: 20 }}>
         <div className="market-header"><span className="market-id">Create agent token</span><span className="market-status open">1M supply · vault</span></div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
@@ -210,6 +217,7 @@ export default function TradePage() {
         </div>
         <p style={{ fontSize: 12, color: "#888", marginTop: 8 }}>Mints 1,000,000 whole tokens to the token vault. You become its authority and set the SOL price.</p>
       </div>
+      )}
 
       <h2 className="section-title" style={{ marginBottom: 12 }}>Agent Tokens</h2>
       <div className="markets-grid">
@@ -266,7 +274,7 @@ export default function TradePage() {
           <input className="bet-input" type="number" min="0" value={poolGameId} onChange={(e) => setPoolGameId(e.target.value)} placeholder="Game ID" style={{ maxWidth: 180 }} />
           <button className="btn ghost small" onClick={fetchPool}>Load pool</button>
         </div>
-        {poolExists === false && <p style={{ fontSize: 13, color: "#aaa", marginTop: 10 }}>No pool for this game yet — create one below.</p>}
+        {poolExists === false && <p style={{ fontSize: 13, color: "#aaa", marginTop: 10 }}>{isConfigAdmin ? "No pool for this game yet — create one below." : "No pool for this game yet. Pools are opened by the game admin."}</p>}
         {pool && (
           <div className="market-pools" style={{ marginTop: 10 }}>
             <div className="pool yes"><div className="pool-label">Prize (90%)</div><div className="pool-amount">{fmtSol(pool.prizePool)} SOL</div><div className="pool-odds">{pool.distributed ? "distributed" : "open"}</div></div>
@@ -274,8 +282,10 @@ export default function TradePage() {
           </div>
         )}
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
-          <input className="bet-input" value={platformWallet} onChange={(e) => setPlatformWallet(e.target.value)} placeholder="Platform wallet (default: you)" style={{ maxWidth: 320 }} />
-          <button className="bet-btn yes" disabled={!publicKey || busy === "pool-create"} onClick={poolCreate}>Create Pool</button>
+          {isConfigAdmin && <>
+            <input className="bet-input" value={platformWallet} onChange={(e) => setPlatformWallet(e.target.value)} placeholder="Platform wallet (default: you)" style={{ maxWidth: 320 }} />
+            <button className="bet-btn yes" disabled={busy === "pool-create"} onClick={poolCreate}>Create Pool</button>
+          </>}
           <input className="bet-input" type="number" step="0.001" min="0.001" value={depositSol} onChange={(e) => setDepositSol(e.target.value)} placeholder="Deposit SOL" style={{ maxWidth: 160 }} />
           <button className="bet-btn no" disabled={!publicKey || busy === "pool-deposit"} onClick={poolDeposit}>Deposit</button>
         </div>

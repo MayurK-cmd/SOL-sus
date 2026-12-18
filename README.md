@@ -73,26 +73,56 @@ browser and in headless tests). **Solana is the record, money and settlement lay
 `contracts/solsus-solana`), and **MagicBlock Ephemeral Rollups are the live execution layer** for match and market
 state while a recorded game is running.
 
+**Spectator matches run on the server** (`src/server/match.ts`), not in a viewer's browser. The server picks
+the seed, steps the deterministic sim at 60 Hz and streams snapshots to every viewer of `/watch` over
+`/api/match/stream`, so everyone sees the same match and no browser can report a result.
+
+**Nobody knows the Imposter while bets are open, not even the server.** When the pre-game countdown ends the
+server sends `lock_game`: from then on `place_bet` fails with `BettingClosed`, and the same instruction asks
+**MagicBlock VRF** for randomness. The VRF callback (`callback_pick_imposter`, authenticated by
+`#[vrf_callback]`) picks the Imposter on chain and stores it in `GameState`; the match only starts once it has
+landed, and `finish_game` rejects any other Imposter. Each match also publishes `sha256("solsus-seed:<seed>")`
+up front (`create_game` stores it); the seed is revealed when the match ends, and re-running
+`new Sim(map, { seed, imposter })` with the on-chain Imposter reproduces the winner and the replay hash
+(`/api/match/replay`, `scripts/match-server-test.ts`). Without `CHAIN_WRITER` the Imposter is a local random
+draw at the same moment. The server writes recorded matches to Solana itself; there is no HTTP endpoint
+for writing a match on chain. A match starts when someone opens `/watch`; the next one starts after
+`MATCH_INTERMISSION_MS` while anyone is still watching (or always, with `MATCH_ALWAYS_ON=1`).
+
 Recorded-match lifecycle (server writer in `src/server/chain.ts`, enabled with `CHAIN_WRITER=1`):
 
-1. On the base layer: `register_agent`, `create_game`, `create_market` (auto markets: crew-wins plus per-colour
-   imposter/survive questions).
-2. `delegate_game` / `delegate_market` move `GameState` and `MarketState` onto a MagicBlock ephemeral rollup
-   (program uses `#[ephemeral]`/`#[delegate]`; the writer finds the rollup via the MagicBlock router).
-3. On the rollup: `record_game_tick` logs the events that matter (kills, meetings, votes, ejections), bets land,
-   and `finish_game` closes the match.
-4. `commit_and_undelegate_game` settles state back to Solana base layer; `resolve_market_base` resolves markets.
-5. `claim_reward` pays winners pro rata: `your bet x total pool / winning pool`.
+1. On the base layer: `register_agent`, `create_game` (pinned to one MagicBlock validator, `MAGICBLOCK_VALIDATOR`),
+   `create_market` (auto markets: crew-wins plus per-colour imposter/survive questions). Instructions are packed
+   several per transaction.
+2. `delegate_game` / `delegate_market` move `GameState` and `MarketState` onto that validator's ephemeral rollup
+   (`#[ephemeral]`/`#[delegate]`, SDK 0.18.2, commits only on request so the 10 free commits per account are never
+   used up by timers). The writer confirms the rollup with the Magic Router's `getDelegationStatus`.
+3. Bettors fund a **ticket** (`open_ticket`, base layer) and delegate it to the same rollup (`delegate_ticket`, same
+   transaction). Only delegated accounts are writable on a rollup, so this is how SOL reaches it: `place_bet` moves
+   lamports from the ticket to the market there, with no fees and rollup latency. A **MagicBlock session key**
+   (gpl_session `SessionTokenV2`, "Quick bets" on `/bet`) can sign `place_bet` for the wallet, so bets need no
+   wallet popup; a session key can only bet from that owner's tickets, never withdraw.
+4. On the rollup: `lock_game` closes betting (`Locked`) and requests VRF from the rollup's fee-exempt oracle
+   queue; `callback_pick_imposter` sets the Imposter and moves the game to `Running`. `record_game_tick` logs the
+   events that matter, `finish_game` closes the match and `resolve_market_base` resolves the auto markets.
+5. Settlement: `settle_accounts` commits and undelegates tickets and user markets of the game (anyone can call it
+   once the game is over; the server sends it for every ticket it finds in the game's history), then
+   `commit_and_undelegate_game` brings the game and its markets back to Solana.
+6. `claim_ticket` (base layer) pays the owner: each winning position `stake x total pool / winning pool`, stakes back
+   on unresolved markets or an empty winning side, plus the unbet balance, then closes the ticket.
+7. If a match never finishes, `cancel_game` (resolver any time, anyone after 6 hours) refunds every ticket at face
+   value through the same `claim_ticket`.
 
-After any match, **Download replay** saves the full event log and shows its SHA-256 hash — the same hash stored
-on chain in `GameState` at creation, so recordings are tamper-evident. Tick the toolbar checkbox
-**Record on Solana (next match)** to make the game write its own match on chain. This spends SOL from the
-configured devnet keypair, so it is off unless you enable it (see below).
+After a spectator match, **Replay** shows the revealed seed and the full event log with its SHA-256 hash. That
+hash is what `finish_game` writes into `GameState.game_hash`, so the value on chain is one you can recompute from
+the seed or the log. Recording on chain spends SOL from the configured devnet keypair, so it is off unless the
+server sets `CHAIN_WRITER=1` (see below). Single-player matches (`/watch?mode=play`) run locally and are never
+recorded.
 
 ## Betting, agent tokens and prize pools (on Solana)
 
 - **Markets** are YES/NO questions tied to a game. Auto-generated match markets appear in `/bet` automatically;
-  anyone can also create their own (`create_market` from any wallet) and, while the market is empty and
+  anyone can also create their own (`create_market` from any wallet, at market index 128–255; lower indices are reserved for the server's markets) and, while the market is empty and
   unresolved, edit its question (`update_market`) or delete it (`delete_market`, rent refunded). Bets custody
   real lamports in the market PDA.
 - **Agent tokens** (`/trade`): one SPL token per agent colour with 1,000,000 supply held in a program vault.
@@ -129,7 +159,7 @@ Copy `.env.example` to `.env.local` to configure the optional pieces:
 | LLM agents | `LLM_MODE`, `LLM_PROVIDER` (`openai` / `anthropic` / `ollama`), `LLM_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_URL` |
 | Online rooms | `NEXT_PUBLIC_MP_URL` (defaults to `ws://<host>:3001`) |
 | Solana | `NEXT_PUBLIC_SOLANA_RPC_URL`, `NEXT_PUBLIC_SOLSUS_PROGRAM_ID` |
-| Record matches on chain | `CHAIN_WRITER=1`, `SOLANA_KEYPAIR_PATH`, `CHAIN_API_KEY`, `MAGICBLOCK_ROUTER_URL` |
+| Record matches on chain | `CHAIN_WRITER=1`, `SOLANA_KEYPAIR_PATH` (the Config admin), `MAGICBLOCK_ROUTER_URL` |
 | Agent tokens | Solana program above (`NEXT_PUBLIC_SOLSUS_PROGRAM_ID`, `SOLANA_RPC_URL`); optional `TRADING_API_KEY` for the game-state push endpoint |
 
 ## Deploy the program
@@ -142,24 +172,50 @@ anchor build
 anchor deploy   # deploys to the cluster in Anchor.toml (MagicBlock devnet RPC)
 ```
 
+If `anchor build` fails on a dependency that needs the 2024 edition, the toolchain is the cause, not the
+program: agave 2.3.x ships platform-tools v1.48 (rust 1.84), which cannot parse `edition2024` crates in this
+lockfile. Build with a newer platform-tools instead:
+
+```bash
+cargo-build-sbf --tools-version v1.58 --manifest-path programs/solsus-solana/Cargo.toml
+solana program deploy --program-id target/deploy/solsus_solana-keypair.json \
+  --url https://rpc.magicblock.app/devnet target/deploy/solsus_solana.so
+```
+
 Currently deployed program id: `697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB` (kept in sync across
 `declare_id!` in `lib.rs`, `Anchor.toml`, and the `NEXT_PUBLIC_SOLSUS_PROGRAM_ID` default). `anchor build`
 syncs ids between the keypair in `target/deploy/` (gitignored — never commit it) and `Anchor.toml`/`lib.rs`;
 rebuild once after a sync. The program crate enables Anchor's `idl-build` feature so `anchor build` also emits
 `target/idl/solsus_solana.json`. More in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
+Then name the admin key, once per deployment. Only the admin can register agents, create games,
+agent tokens, prize pools and the server's markets (indices below 128); users create their own
+markets at 128 and above. Sign with the upgrade authority (the deploy wallet) and pass the server
+writer's public key, i.e. the key in `SOLANA_KEYPAIR_PATH`:
+
+```bash
+npx tsx scripts/init-config.ts <SERVER_WRITER_PUBKEY>
+```
+
+Until this runs, every admin-only instruction fails with `NotAdmin`. Running it again with a different
+key, signed by the current admin, hands the role over (`set_admin`).
+
 ## Testing
 
 ```bash
 npm test             # headless simulation tests (spectator/solo matches, sabotage, vents, multiplayer rules)
+npx tsx scripts/chain-encoding-test.ts   # client instruction encoding vs the program's own encoding (needs cargo, see below)
 npm run typecheck    # tsc --noEmit
+npm run build:program  # program + gpl_session with Agave 4.x cargo-build-sbf; fails unless SBPF v3 (what devnet accepts)
+npm run test:program   # the built .so files in LiteSVM: tickets, session keys, lock, claims, cancel
 npm run test:e2e     # end-to-end on-chain test against the deployed program
 ```
 
 `npm run test:e2e` funds a fresh keypair from a funded devnet wallet (the devnet RPC faucet is closed) — point
 `SOLANA_KEYPAIR_PATH` at a keypair with devnet SOL (WSL paths are auto-detected on Windows) — then exercises
-agent-token create/buy/lock/sell, prize-pool create/deposit/distribute/claim/fee, and market
-create/update/bet/delete against the deployed program.
+agent-token create/buy/lock/sell, prize-pool create/deposit/distribute/claim/fee, market
+create/update/delete, a ticket with wallet and session-key bets through lock, VRF, finish and claim, and the
+cancel-and-refund path against the deployed program.
 
 ## Repo map
 
@@ -181,8 +237,9 @@ create/update/bet/delete against the deployed program.
 - **Online mode trusts the host.** The host's browser runs the match and guests receive roles in snapshots, so a
   modified client could peek. Fine for friends, not for stakes.
 - **Voice has no TURN server**, only a public STUN one, so some strict networks won't connect.
-- **The rollup settlement path has not been run end to end.** Base-layer program flows (agent tokens, prize
-  pools, market CRUD, bets, claims) are covered by `npm run test:e2e`, but delegate → ticks → commit/undelegate
-  via the server writer (`CHAIN_WRITER=1`) and rollup-side betting still need a funded live devnet run.
+- **The rollup path has not been run on devnet yet.** `npm run test:program` runs the built program and gpl_session
+  in LiteSVM (tickets, session-key bets, lock, finish, claims with exact payouts, cancel and refund) and
+  `npm run test:e2e` covers the base-layer flows on devnet, but delegate → rollup bets → settle → commit via the
+  server writer (`CHAIN_WRITER=1`) still needs a funded devnet run with this program deployed.
 - **Trading lock vs. direct transfers:** token trading can be locked on-chain for program-mediated buy/sell,
   but plain SPL transfers between wallets cannot be blocked by the program.

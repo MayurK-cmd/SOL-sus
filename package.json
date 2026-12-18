@@ -11,8 +11,10 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "mp-server": "node server/mp-server.mjs",
-    "test": "tsx scripts/headless-test.ts && tsx scripts/abilities-test.ts && tsx scripts/multi-test.ts && tsx scripts/strategic-test.ts",
+    "test": "tsx scripts/headless-test.ts && tsx scripts/abilities-test.ts && tsx scripts/multi-test.ts && tsx scripts/strategic-test.ts && tsx scripts/match-server-test.ts",
     "test:e2e": "tsx scripts/e2e-test.ts",
+    "build:program": "bash scripts/build-sbf.sh",
+    "test:program": "tsx scripts/program-test.ts",
     "test:mechanics": "tsx scripts/mechanics-test.ts"
   },
   "dependencies": {
@@ -23,10 +25,12 @@
     "ws": "^8.23.1"
   },
   "devDependencies": {
+    "@solana/kit": "^8.6.0",
     "@types/node": "^22.20.7",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@types/ws": "^8.18.2",
+    "litesvm": "^1.6.4",
     "tsx": "^4.23.15",
     "typescript": "^5.6.0"
   }

@@ -77,7 +77,4 @@ const copy = (rel) => {
   "fonts/Rubik-ExtraBold.ttf",
   "Sounds/Ambience/AMB_Main.wav",
 ].forEach(copy);
-// LLM-agent personality prompts (used by /api/agent)
-mkdirSync(join(root, "data"), { recursive: true });
-cpSync(join(root, "docs", "agent_personalities"), join(root, "data", "agent_personalities"), { recursive: true });
 console.log("assets synced -> public/assets");
