@@ -206,7 +206,7 @@ key, signed by the current admin, hands the role over (`set_admin`).
 npm test             # headless simulation tests (spectator/solo matches, sabotage, vents, multiplayer rules)
 npx tsx scripts/chain-encoding-test.ts   # client instruction encoding vs the program's own encoding (needs cargo, see below)
 npm run typecheck    # tsc --noEmit
-npm run build:program  # cargo build-sbf for the program and gpl_session (Solana platform tools v1.52)
+npm run build:program  # program + gpl_session with Agave 4.x cargo-build-sbf; fails unless SBPF v3 (what devnet accepts)
 npm run test:program   # the built .so files in LiteSVM: tickets, session keys, lock, claims, cancel
 npm run test:e2e     # end-to-end on-chain test against the deployed program
 ```
