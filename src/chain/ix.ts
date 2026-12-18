@@ -19,6 +19,10 @@ export const LAMPORTS_PER_SOL = 1_000_000_000;
 export const DLP = new PublicKey("DELeGGvXpWV2fqJUhqcF5ZSYMS4JTLjteaAMARRSaeSh");
 export const MAGIC_PROGRAM = new PublicKey("Magic11111111111111111111111111111111111111");
 export const MAGIC_CONTEXT = new PublicKey("MagicContext1111111111111111111111111111111");
+export const BPF_UPGRADEABLE_LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/** Market indices below this are reserved for the server (admin); mirrors USER_MARKET_START in lib.rs. */
+export const USER_MARKET_START = 128;
 
 /**
  * Anchor discriminators: the first 8 bytes of sha256("global:<instruction>").
@@ -39,6 +43,8 @@ export const DISC = {
   commit_and_undelegate_game: "6d63bc09c62c5997",
   resolve_market_base: "53b106f772e4c823",
   claim_reward: "955fb5f25e5a9ea2",
+  initialize_config: "d07f1501c2bec446",
+  set_admin: "fba300345bc2bb5c",
 } as const;
 
 /** Account discriminators, same recipe with "account:<name>". */
@@ -47,6 +53,7 @@ export const ACCOUNT_DISC = {
   GameState: "905ed0acf8638678",
   MarketState: "007d7bd75f60a4c2",
   BetRecord: "90d9666dc8a442b2",
+  Config: "9b0caae01efacc82",
 } as const;
 
 export type IxName = keyof typeof DISC;
@@ -109,6 +116,10 @@ export const agentPda = (colour: string) => pda([Buffer.from("agent"), Buffer.fr
 export const gamePda = (gameId: bigint | number) => pda([Buffer.from("game"), u64le(gameId)]);
 export const marketPda = (gameId: bigint | number, index: number) => pda([Buffer.from("market"), u64le(gameId), u8(index)]);
 export const betPda = (market: PublicKey, bettor: PublicKey) => pda([Buffer.from("bet"), market.toBytes(), bettor.toBytes()]);
+/** Admin config: names the key allowed to create games, agents, agent tokens and prize pools. */
+export const configPda = () => pda([Buffer.from("config")]);
+/** The upgradeable loader's ProgramData account for this program (holds the upgrade authority). */
+export const programDataPda = () => pda([PROGRAM_ID.toBytes()], BPF_UPGRADEABLE_LOADER);
 
 const meta = (pubkey: PublicKey, isSigner: boolean, isWritable: boolean) => ({ pubkey, isSigner, isWritable });
 const ix = (keys: ReturnType<typeof meta>[], data: Buffer) => new TransactionInstruction({ programId: PROGRAM_ID, keys, data });
@@ -116,8 +127,18 @@ const data = (name: IxName, ...parts: Uint8Array[]) => cat(disc(name), ...parts)
 
 // ---- instructions -----------------------------------------------------------
 
+/** One-time setup; `authority` must be the program's upgrade authority. */
+export const ixInitializeConfig = (authority: PublicKey, admin: PublicKey) =>
+  ix([meta(configPda(), false, true), meta(authority, true, true), meta(PROGRAM_ID, false, false),
+      meta(programDataPda(), false, false), meta(SystemProgram.programId, false, false)],
+    data("initialize_config", admin.toBytes()));
+
+export const ixSetAdmin = (admin: PublicKey, newAdmin: PublicKey) =>
+  ix([meta(configPda(), false, true), meta(admin, true, false)], data("set_admin", newAdmin.toBytes()));
+
 export const ixRegisterAgent = (authority: PublicKey, colour: string) =>
-  ix([meta(agentPda(colour), false, true), meta(authority, true, true), meta(SystemProgram.programId, false, false)],
+  ix([meta(agentPda(colour), false, true), meta(authority, true, true), meta(SystemProgram.programId, false, false),
+      meta(configPda(), false, false)],
     data("register_agent", borshStr(colour)));
 
 export const ixUpdateAgent = (authority: PublicKey, colour: string, won: boolean) =>
@@ -125,11 +146,13 @@ export const ixUpdateAgent = (authority: PublicKey, colour: string, won: boolean
     data("update_agent", borshStr(colour), bool(won)));
 
 export const ixCreateGame = (authority: PublicKey, gameId: number | bigint, gameHashHex: string, colours: string[]) =>
-  ix([meta(gamePda(gameId), false, true), meta(authority, true, true), meta(SystemProgram.programId, false, false)],
+  ix([meta(gamePda(gameId), false, true), meta(authority, true, true), meta(SystemProgram.programId, false, false),
+      meta(configPda(), false, false)],
     data("create_game", u64le(gameId), hash32(gameHashHex), borshVec(colours.map(borshStr))));
 
 export const ixCreateMarket = (authority: PublicKey, gameId: number | bigint, index: number, question: string) =>
-  ix([meta(marketPda(gameId, index), false, true), meta(authority, true, true), meta(SystemProgram.programId, false, false)],
+  ix([meta(marketPda(gameId, index), false, true), meta(authority, true, true), meta(SystemProgram.programId, false, false),
+      meta(configPda(), false, false)],
     data("create_market", u64le(gameId), u8(index), borshStr(question)));
 
 /**

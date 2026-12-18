@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
+import { ixCreateGame, ixCreateMarket, ixRegisterAgent } from "~/chain/ix";
 
 const PROGRAM_ID = new PublicKey(process.env.NEXT_PUBLIC_SOLSUS_PROGRAM_ID ?? "697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB");
 const BASE_RPC = process.env.SOLANA_RPC_URL ?? process.env.NEXT_PUBLIC_SOLANA_RPC_URL ?? "https://rpc.magicblock.app/devnet";
@@ -133,17 +134,15 @@ export async function startOnChain(colours: string[], gameHashHex: string) {
 
   for (const c of colours) {
     try {
-      await send(conn, ix([meta(agentPda(c), false, true), meta(k.publicKey, true, true), meta(SystemProgram.programId, false, false)], Buffer.concat([disc("register_agent"), str(c)])));
+      await send(conn, ixRegisterAgent(k.publicKey, c));
     } catch (e) {
-      // register_agent is init_if_needed, so a failure here is real (rent, RPC). Agent stats must
+      // register_agent is init_if_needed and admin-only, so a failure here is real (rent, RPC, or
+      // this keypair is not the Config admin — run scripts/init-config.ts). Agent stats must
       // never stop a match from being recorded, so it is logged and skipped.
       log.push(`register ${c} failed: ${e instanceof Error ? e.message : e}`);
     }
   }
-  const hash = Buffer.alloc(32);
-  Buffer.from(gameHashHex.slice(0, 64), "hex").copy(hash);
-  await send(conn, ix([meta(gamePda(id), false, true), meta(k.publicKey, true, true), meta(SystemProgram.programId, false, false)],
-    Buffer.concat([disc("create_game"), u64(id), hash, vec(colours.map(str))])));
+  await send(conn, ixCreateGame(k.publicKey, id, gameHashHex, colours));
   log.push(`game ${id} created`);
 
   const markets: Record<string, number> = {};
@@ -151,8 +150,7 @@ export async function startOnChain(colours: string[], gameHashHex: string) {
   const mk = async (key: string, q: string) => {
     idx++;
     markets[key] = idx;
-    await send(conn, ix([meta(marketPda(id, idx), false, true), meta(k.publicKey, true, true), meta(SystemProgram.programId, false, false)],
-      Buffer.concat([disc("create_market"), u64(id), u8(idx), str(q)])));
+    await send(conn, ixCreateMarket(k.publicKey, id, idx, q));
   };
   await mk("CREW_WINS", "Will the Crew win?");
   for (const c of colours) {

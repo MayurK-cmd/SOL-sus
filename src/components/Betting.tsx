@@ -4,7 +4,7 @@ import { Connection, PublicKey } from "@solana/web3.js";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  BetRecord, LAMPORTS_PER_SOL, MarketState, PROGRAM_ID, accountDisc, betPda, claimIx, createMarketIx, decodeBet, decodeMarket, deleteMarketIx, fmtSol, placeBetIx, updateMarketIx,
+  BetRecord, LAMPORTS_PER_SOL, MarketState, PROGRAM_ID, accountDisc, betPda, claimIx, createMarketIx, decodeBet, decodeMarket, deleteMarketIx, fmtSol, placeBetIx, updateMarketIx, USER_MARKET_START,
 } from "~/chain/program";
 import { useWallet } from "~/hooks/useWallet";
 
@@ -132,11 +132,12 @@ export default function Betting() {
   const key = (m: Market) => `${m.gameId}-${m.marketIndex}`;
 
   // Suggested next (gameId, index) from loaded markets: latest game, then
-  // one past its highest market index. Users can override both fields.
+  // one past its highest user market index. Indices below USER_MARKET_START
+  // are reserved for the server's markets. Users can override both fields.
   const suggestedGameId = markets?.length ? markets.reduce((mx, m) => (m.gameId > mx ? m.gameId : mx), 0n) : null;
   const suggestedIndex = markets?.length && suggestedGameId !== null
-    ? markets.filter((m) => m.gameId === suggestedGameId).reduce((mx, m) => Math.max(mx, m.marketIndex), -1) + 1
-    : 0;
+    ? Math.min(255, markets.filter((m) => m.gameId === suggestedGameId).reduce((mx, m) => Math.max(mx, m.marketIndex), USER_MARKET_START - 1) + 1)
+    : USER_MARKET_START;
 
   const createMarket = async () => {
     if (!publicKey) return toast("Connect a wallet first", "error");
@@ -145,7 +146,8 @@ export default function Betting() {
     if ([...q].length > 128) return toast("Question too long (max 128 chars)", "error");
     const gidRaw = newGameId.trim() ? BigInt(newGameId.trim()) : (suggestedGameId ?? BigInt(Math.floor(Date.now() / 1000)));
     const idxRaw = newIndex.trim() !== "" ? Number(newIndex.trim()) : suggestedIndex;
-    if (!Number.isInteger(idxRaw) || idxRaw < 0 || idxRaw > 255) return toast("Market index must be 0–255", "error");
+    if (!Number.isInteger(idxRaw) || idxRaw < USER_MARKET_START || idxRaw > 255)
+      return toast(`Market index must be ${USER_MARKET_START}–255 (lower indices are reserved for the game's own markets)`, "error");
     setBusy("create-market");
     try {
       toast("Creating market...");
@@ -308,7 +310,7 @@ export default function Betting() {
           <input
             className="bet-input"
             type="number"
-            min="0"
+            min={USER_MARKET_START}
             max="255"
             placeholder={`Index (next free: ${suggestedIndex})`}
             value={newIndex}

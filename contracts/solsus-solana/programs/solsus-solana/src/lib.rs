@@ -11,6 +11,11 @@ use ephemeral_rollups_sdk::cpi::{DelegateConfig, delegate_account, DelegateAccou
 // Valid placeholder — replace with the real ID after `anchor deploy` prints it.
 declare_id!("697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB");
 
+/// Market indices below this are reserved for the server (admin). Users may create their own
+/// markets at this index or above. Game ids are unix timestamps, so without the reservation anyone
+/// could pre-create a future game's server markets with misleading questions.
+pub const USER_MARKET_START: u8 = 128;
+
 // ─────────────────────────────────────────────────────────────
 //  #[ephemeral] MUST precede #[program].
 //  It injects process_undelegation so delegated accounts can
@@ -20,6 +25,26 @@ declare_id!("697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB");
 #[program]
 pub mod solsus_solana {
     use super::*;
+
+    // ── ADMIN CONFIG ──────────────────────────────────────────
+
+    /// One-time setup: create the Config PDA naming the admin key (the server writer) allowed to
+    /// create games, agents, agent tokens and prize pools. Only the program's upgrade authority may
+    /// call this, so nobody can claim the admin role by initialising first.
+    pub fn initialize_config(ctx: Context<InitializeConfig>, admin: Pubkey) -> Result<()> {
+        let c = &mut ctx.accounts.config;
+        c.admin = admin;
+        c.bump = ctx.bumps.config;
+        emit!(AdminChanged { admin });
+        Ok(())
+    }
+
+    /// Hand the admin role to another key. Current admin only.
+    pub fn set_admin(ctx: Context<SetAdmin>, new_admin: Pubkey) -> Result<()> {
+        ctx.accounts.config.admin = new_admin;
+        emit!(AdminChanged { admin: new_admin });
+        Ok(())
+    }
 
     // ── AGENT REGISTRY ────────────────────────────────────────
 
@@ -125,6 +150,10 @@ pub mod solsus_solana {
         market_index: u8,
         question: String,
     ) -> Result<()> {
+        require!(question.len() <= 128, SolSusError::QuestionTooLong);
+        if market_index < USER_MARKET_START {
+            require!(ctx.accounts.config.admin == ctx.accounts.authority.key(), SolSusError::NotAdmin);
+        }
         let m = &mut ctx.accounts.market_state;
         m.game_id = game_id;
         m.market_index = market_index;
@@ -764,6 +793,13 @@ pub struct AgentStats {
 impl AgentStats { pub const LEN: usize = 8 + 4 + 32 + 8 + 8 + 32 + 1; }
 
 #[account]
+pub struct Config {
+    pub admin: Pubkey,
+    pub bump: u8,
+}
+impl Config { pub const LEN: usize = 8 + 32 + 1; }
+
+#[account]
 #[derive(Default)]
 pub struct GameState {
     pub game_id: u64,
@@ -871,6 +907,26 @@ impl PrizeClaim { pub const LEN: usize = 8 + 32 + 32 + 8 + 1; }
 // ─────────────────────────────────────────────────────────────
 
 #[derive(Accounts)]
+pub struct InitializeConfig<'info> {
+    #[account(init, payer = authority, space = Config::LEN, seeds = [b"config"], bump)]
+    pub config: Account<'info, Config>,
+    #[account(mut)]
+    pub authority: Signer<'info>,
+    #[account(constraint = program.programdata_address()? == Some(program_data.key()) @ SolSusError::NotAdmin)]
+    pub program: Program<'info, crate::program::SolsusSolana>,
+    #[account(constraint = program_data.upgrade_authority_address == Some(authority.key()) @ SolSusError::NotAdmin)]
+    pub program_data: Account<'info, ProgramData>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct SetAdmin<'info> {
+    #[account(mut, seeds = [b"config"], bump = config.bump, has_one = admin @ SolSusError::NotAdmin)]
+    pub config: Account<'info, Config>,
+    pub admin: Signer<'info>,
+}
+
+#[derive(Accounts)]
 #[instruction(colour: String)]
 pub struct RegisterAgent<'info> {
     #[account(
@@ -881,6 +937,11 @@ pub struct RegisterAgent<'info> {
     #[account(mut)]
     pub authority: Signer<'info>,
     pub system_program: Program<'info, System>,
+    #[account(
+        seeds = [b"config"], bump = config.bump,
+        constraint = config.admin == authority.key() @ SolSusError::NotAdmin
+    )]
+    pub config: Account<'info, Config>,
 }
 
 #[derive(Accounts)]
@@ -902,6 +963,11 @@ pub struct CreateGame<'info> {
     #[account(mut)]
     pub authority: Signer<'info>,
     pub system_program: Program<'info, System>,
+    #[account(
+        seeds = [b"config"], bump = config.bump,
+        constraint = config.admin == authority.key() @ SolSusError::NotAdmin
+    )]
+    pub config: Account<'info, Config>,
 }
 
 /// SDK 0.16.2: #[delegate] is a STRUCT-LEVEL macro.
@@ -946,6 +1012,8 @@ pub struct CreateMarket<'info> {
     #[account(mut)]
     pub authority: Signer<'info>,
     pub system_program: Program<'info, System>,
+    #[account(seeds = [b"config"], bump = config.bump)]
+    pub config: Account<'info, Config>,
 }
 
 /// Same pattern: #[delegate] on the struct, `del` in the field's account constraint.
@@ -1087,6 +1155,11 @@ pub struct CreateAgentToken<'info> {
     pub token_program: Program<'info, Token>,
     pub associated_token_program: Program<'info, AssociatedToken>,
     pub system_program: Program<'info, System>,
+    #[account(
+        seeds = [b"config"], bump = config.bump,
+        constraint = config.admin == authority.key() @ SolSusError::NotAdmin
+    )]
+    pub config: Account<'info, Config>,
 }
 
 #[derive(Accounts)]
@@ -1194,6 +1267,11 @@ pub struct CreatePrizePool<'info> {
     #[account(mut)]
     pub authority: Signer<'info>,
     pub system_program: Program<'info, System>,
+    #[account(
+        seeds = [b"config"], bump = config.bump,
+        constraint = config.admin == authority.key() @ SolSusError::NotAdmin
+    )]
+    pub config: Account<'info, Config>,
 }
 
 #[derive(Accounts)]
@@ -1213,7 +1291,8 @@ pub struct DepositPrize<'info> {
 #[instruction(game_id: u64, colour: String, percentage: u8)]
 pub struct CreateTokenReward<'info> {
     #[account(
-        seeds = [b"prize_pool", game_id.to_le_bytes().as_ref()], bump = prize_pool.bump
+        seeds = [b"prize_pool", game_id.to_le_bytes().as_ref()], bump = prize_pool.bump,
+        has_one = authority
     )]
     pub prize_pool: Account<'info, PrizePool>,
     #[account(
@@ -1307,6 +1386,7 @@ pub enum GameStatus {
 //  EVENTS
 // ─────────────────────────────────────────────────────────────
 
+#[event] pub struct AdminChanged   { pub admin: Pubkey }
 #[event] pub struct AgentCreated   { pub colour: String, pub authority: Pubkey }
 #[event] pub struct AgentUpdated   { pub colour: String, pub won: bool }
 #[event] pub struct GameCreated    { pub game_id: u64,   pub game_hash: [u8; 32] }
@@ -1368,4 +1448,5 @@ pub enum SolSusError {
     #[msg("Invalid token state account")]  NotWritableTokenState,
     #[msg("Arithmetic overflow")]           Overflow,
     #[msg("Caller does not own this agent record")] NotAgentAuthority,
+    #[msg("Caller is not the admin")]      NotAdmin,
 }

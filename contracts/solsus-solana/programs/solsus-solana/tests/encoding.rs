@@ -39,12 +39,17 @@ fn dump_encoding() {
             "commit_and_undelegate_game": hex(&ix::CommitAndUndelegateGame {}.data()),
             "resolve_market_base": hex(&ix::ResolveMarketBase { _game_id: GAME, _market_index: 3, outcome: true }.data()),
             "claim_reward": hex(&ix::ClaimReward { _game_id: GAME, _market_index: 3 }.data()),
+            "initialize_config": hex(&ix::InitializeConfig { admin: k }.data()),
+            "set_admin": hex(&ix::SetAdmin { new_admin: k }.data()),
+            "create_agent_token": hex(&ix::CreateAgentToken { colour: "Red".into(), personality: "balanced".into(), price_lamports_per_token: 1_000 }.data()),
+            "create_prize_pool": hex(&ix::CreatePrizePool { game_id: GAME, platform_wallet: k }.data()),
+            "create_token_reward": hex(&ix::CreateTokenReward { _game_id: GAME, _colour: "Red".into(), percentage: 100 }.data()),
         },
         "accounts": {
-            "register_agent": metas(&solsus_solana::__client_accounts_register_agent::RegisterAgent { agent_stats: k, authority: k, system_program: k }),
+            "register_agent": metas(&solsus_solana::__client_accounts_register_agent::RegisterAgent { agent_stats: k, authority: k, system_program: k, config: k }),
             "update_agent": metas(&solsus_solana::__client_accounts_update_agent::UpdateAgent { agent_stats: k, authority: k }),
-            "create_game": metas(&solsus_solana::__client_accounts_create_game::CreateGame { game_state: k, authority: k, system_program: k }),
-            "create_market": metas(&solsus_solana::__client_accounts_create_market::CreateMarket { market_state: k, authority: k, system_program: k }),
+            "create_game": metas(&solsus_solana::__client_accounts_create_game::CreateGame { game_state: k, authority: k, system_program: k, config: k }),
+            "create_market": metas(&solsus_solana::__client_accounts_create_market::CreateMarket { market_state: k, authority: k, system_program: k, config: k }),
             "delegate_game": metas(&solsus_solana::__client_accounts_delegate_game::DelegateGame {
                 buffer_game_state: k, delegation_record_game_state: k, delegation_metadata_game_state: k,
                 game_state: k, payer: k, owner_program: k, delegation_program: k, system_program: k,
@@ -60,11 +65,24 @@ fn dump_encoding() {
             "commit_and_undelegate_game": metas(&solsus_solana::__client_accounts_commit_game::CommitGame { payer: k, game_state: k, magic_program: k, magic_context: k }),
             "resolve_market_base": metas(&solsus_solana::__client_accounts_resolve_market_base::ResolveMarketBase { game_state: k, market_state: k, authority: k }),
             "claim_reward": metas(&solsus_solana::__client_accounts_claim_reward::ClaimReward { market_state: k, bet_record: k, bettor: k }),
+            "initialize_config": metas(&solsus_solana::__client_accounts_initialize_config::InitializeConfig { config: k, authority: k, program: k, program_data: k, system_program: k }),
+            "set_admin": metas(&solsus_solana::__client_accounts_set_admin::SetAdmin { config: k, admin: k }),
+            "create_agent_token": metas(&solsus_solana::__client_accounts_create_agent_token::CreateAgentToken {
+                agent_token_state: k, mint: k, vault_token_account: k, authority: k,
+                token_program: k, associated_token_program: k, system_program: k, config: k,
+            }),
+            "create_prize_pool": metas(&solsus_solana::__client_accounts_create_prize_pool::CreatePrizePool { prize_pool: k, authority: k, system_program: k, config: k }),
+            "create_token_reward": metas(&solsus_solana::__client_accounts_create_token_reward::CreateTokenReward {
+                prize_pool: k, agent_token_state: k, token_reward: k, authority: k, system_program: k,
+            }),
         },
         "pda": {
             "game": anchor_lang::prelude::Pubkey::find_program_address(&[b"game", &GAME.to_le_bytes()], &ID).0.to_string(),
             "market3": anchor_lang::prelude::Pubkey::find_program_address(&[b"market", &GAME.to_le_bytes(), &[3u8]], &ID).0.to_string(),
             "agentRed": anchor_lang::prelude::Pubkey::find_program_address(&[b"agent", b"Red"], &ID).0.to_string(),
+            "config": anchor_lang::prelude::Pubkey::find_program_address(&[b"config"], &ID).0.to_string(),
+            "programData": anchor_lang::prelude::Pubkey::find_program_address(&[ID.as_ref()], &anchor_lang::solana_program::bpf_loader_upgradeable::ID).0.to_string(),
+            "userMarketStart": solsus_solana::USER_MARKET_START,
         },
     });
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/chain-expected.json");

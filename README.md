@@ -159,6 +159,18 @@ syncs ids between the keypair in `target/deploy/` (gitignored — never commit i
 rebuild once after a sync. The program crate enables Anchor's `idl-build` feature so `anchor build` also emits
 `target/idl/solsus_solana.json`. More in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
+Then name the admin key, once per deployment. Only the admin can register agents, create games,
+agent tokens, prize pools and the server's markets (indices below 128); users create their own
+markets at 128 and above. Sign with the upgrade authority (the deploy wallet) and pass the server
+writer's public key, i.e. the key in `SOLANA_KEYPAIR_PATH`:
+
+```bash
+npx tsx scripts/init-config.ts <SERVER_WRITER_PUBKEY>
+```
+
+Until this runs, every admin-only instruction fails with `NotAdmin`. Running it again with a different
+key, signed by the current admin, hands the role over (`set_admin`).
+
 ## Testing
 
 ```bash

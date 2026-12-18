@@ -5,6 +5,10 @@
 // wallet (the devnet RPC faucet is closed): set SOLANA_KEYPAIR_PATH (or
 // E2E_FUNDER_KEYPAIR) to a keypair JSON with devnet SOL, e.g. the deploy
 // wallet at ~/.config/solana/id.json (WSL path is auto-detected).
+// Creating agent tokens, prize pools and server markets is admin-only, so
+// when the funder is the Config admin the test runs as the funder itself
+// and also checks that a non-admin key is rejected. Otherwise the
+// admin-only steps fail with NotAdmin (run scripts/init-config.ts first).
 // Run: npm run test:e2e
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -15,7 +19,7 @@ import {
   claimPrizeRewardIx, createAgentTokenIx, createMarketIx, createPrizePoolIx, createTokenRewardIx, decodeAgentToken,
   decodeMarket, decodePrizePool, decodeTokenReward, deleteMarketIx, depositPrizeIx,
   distributePrizeRewardsIx, marketPda, prizeClaimPda, prizePoolPda, sellAgentTokensIx,
-  setAgentTradingIx, tokenRewardPda, updateMarketIx, ataAddress, placeBetIx,
+  setAgentTradingIx, tokenRewardPda, updateMarketIx, ataAddress, placeBetIx, fetchConfigAdmin, USER_MARKET_START,
 } from "../src/chain/program";
 
 const conn = new Connection(RPC_URL, "confirmed");
@@ -60,26 +64,55 @@ async function expectFail(name: string, fn: () => Promise<unknown>) {
   }
 }
 
+function loadFunder(): Keypair | null {
+  const candidates = [
+    process.env.E2E_FUNDER_KEYPAIR,
+    process.env.SOLANA_KEYPAIR_PATH,
+    join(homedir(), ".config", "solana", "id.json"),
+    "\\\\wsl.localhost\\Ubuntu\\home\\mayur\\.config\\solana\\id.json",
+    "\\\\wsl$\\Ubuntu\\home\\mayur\\.config\\solana\\id.json",
+  ].filter(Boolean) as string[];
+  for (const p of candidates) {
+    try {
+      if (existsSync(p)) return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(p, "utf8"))));
+    } catch { /* try next */ }
+  }
+  return null;
+}
+
+async function transfer(from: Keypair, to: PublicKey, lamports: number) {
+  const tx = new Transaction().add(SystemProgram.transfer({ fromPubkey: from.publicKey, toPubkey: to, lamports }));
+  tx.feePayer = from.publicKey;
+  const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash();
+  tx.recentBlockhash = blockhash;
+  tx.sign(from);
+  const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: false });
+  await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
+}
+
 async function main() {
-  const kp = Keypair.generate();
+  const funder = loadFunder();
+  const configAdmin = await fetchConfigAdmin(conn).catch(() => null);
+  const funderIsAdmin = !!funder && !!configAdmin && configAdmin.equals(funder.publicKey);
+  // Admin-only instructions need the Config admin as signer, so run as the funder when it is the admin.
+  const kp = funderIsAdmin ? funder! : Keypair.generate();
   console.log(`program: ${PROGRAM_ID.toBase58()}`);
   console.log(`rpc:     ${RPC_URL}`);
-  console.log(`payer:   ${kp.publicKey.toBase58()}`);
+  console.log(`admin:   ${configAdmin ? configAdmin.toBase58() : "(config not initialised — run scripts/init-config.ts)"}`);
+  console.log(`payer:   ${kp.publicKey.toBase58()}${funderIsAdmin ? " (funder, is admin)" : ""}`);
+  if (!funderIsAdmin) console.log("  note: payer is not the Config admin, so admin-only steps will fail with NotAdmin");
 
-  await step("fund payer with 1 SOL from funded devnet wallet", async () => {
-    const candidates = [
-      process.env.E2E_FUNDER_KEYPAIR,
-      process.env.SOLANA_KEYPAIR_PATH,
-      join(homedir(), ".config", "solana", "id.json"),
-      "\\\\wsl.localhost\\Ubuntu\\home\\mayur\\.config\\solana\\id.json",
-      "\\\\wsl$\\Ubuntu\\home\\mayur\\.config\\solana\\id.json",
-    ].filter(Boolean) as string[];
-    let funder: Keypair | null = null;
-    for (const p of candidates) {
-      try {
-        if (existsSync(p)) { funder = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(p, "utf8")))); break; }
-      } catch { /* try next */ }
-    }
+  if (funderIsAdmin) {
+    const outsider = Keypair.generate();
+    await step("fund a non-admin key with 0.05 SOL", async () => transfer(funder!, outsider.publicKey, 50_000_000));
+    const probe = `X${Math.floor(1000 + Math.random() * 9000)}`;
+    await expectFail("non-admin create_agent_token", async () => send(outsider, await createAgentTokenIx(probe, "probe", 1_000n, outsider.publicKey)));
+    await expectFail("non-admin create_prize_pool", async () => send(outsider, await createPrizePoolIx(BigInt(Date.now()), outsider.publicKey, outsider.publicKey)));
+    await expectFail("non-admin create_market at a reserved index", async () =>
+      send(outsider, await createMarketIx(BigInt(Date.now()), 1, "squat?", outsider.publicKey)));
+  }
+
+  if (!funderIsAdmin) await step("fund payer with 1 SOL from funded devnet wallet", async () => {
     if (!funder) {
       // Last resort: RPC faucet (closed on devnet in 2026 — kept for other clusters).
       const sig = await devnet.requestAirdrop(kp.publicKey, 1_000_000_000);
@@ -88,13 +121,7 @@ async function main() {
       console.log(`  funder: ${funder.publicKey.toBase58()}`);
       const fbal = await conn.getBalance(funder.publicKey);
       assert(fbal > 1_100_000_000, `funder balance ${fbal} lamports too low (need >1.1 SOL)`);
-      const tx = new Transaction().add(SystemProgram.transfer({ fromPubkey: funder.publicKey, toPubkey: kp.publicKey, lamports: 1_000_000_000 }));
-      tx.feePayer = funder.publicKey;
-      const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash();
-      tx.recentBlockhash = blockhash;
-      tx.sign(funder);
-      const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: false });
-      await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
+      await transfer(funder, kp.publicKey, 1_000_000_000);
     }
     for (let i = 0; i < 30; i++) {
       const b = await conn.getBalance(kp.publicKey);
@@ -176,7 +203,7 @@ async function main() {
     assert(bal.value.amount === "6", `balance now ${bal.value.amount} == 6`);
   });
 
-  const mktIndex = Math.floor(Math.random() * 200);
+  const mktIndex = USER_MARKET_START + Math.floor(Math.random() * (256 - USER_MARKET_START)); // user range
   await step(`create_market #${mktIndex} (user YES/NO)`, async () => {
     await send(kp, await createMarketIx(gameId, mktIndex, "E2E: will Red be the imposter?", kp.publicKey));
     const info = await conn.getAccountInfo(marketPda(gameId, mktIndex));
