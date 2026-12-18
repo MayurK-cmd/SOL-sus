@@ -43,9 +43,13 @@ export async function fetchConfigAdmin(connection: { getAccountInfo(k: PublicKey
 }
 /** Market indices below this are reserved for the server; users create markets at this index or above. */
 export const USER_MARKET_START = 128;
-export function betPda(market: PublicKey, bettor: PublicKey): PublicKey {
-  return PublicKey.findProgramAddressSync([enc.encode("bet"), market.toBytes(), bettor.toBytes()], PROGRAM_ID)[0];
-}
+// Betting (tickets, session keys) lives in ./ix so the server, the tests and the page share one
+// builder per instruction.
+export {
+  ticketPda, sessionTokenPda, decodeTicket, ixOpenTicket, ixDelegateTicket, ixPlaceBet, ixSettleAccounts,
+  ixClaimTicket, ixCreateSession, ixRevokeSession, decodeGameState, gamePda, MAX_POSITIONS, SESSION_PROGRAM_ID,
+} from "./ix";
+export type { TicketView, TicketPosition, GameStateView } from "./ix";
 
 // ---- Borsh decoding ---------------------------------------------------------
 
@@ -80,12 +84,6 @@ export interface MarketState {
   outcome: boolean;
   creator: PublicKey;
 }
-export interface BetRecord {
-  bettor: PublicKey;
-  yesAmount: bigint;
-  noAmount: bigint;
-  claimed: boolean;
-}
 
 export function decodeMarket(data: Uint8Array): MarketState {
   const r = new Reader(data.slice(8));
@@ -100,52 +98,6 @@ export function decodeMarket(data: Uint8Array): MarketState {
   const creator = data.length - 8 - r.o >= 32 ? r.pk() : PublicKey.default;
   return { gameId, marketIndex, question, yesPool, noPool, resolved, outcome, creator };
 }
-export function decodeBet(data: Uint8Array): BetRecord {
-  const r = new Reader(data.slice(8));
-  return { bettor: r.pk(), yesAmount: r.u64(), noAmount: r.u64(), claimed: r.bool() };
-}
-
-// ---- Instructions -----------------------------------------------------------
-
-export async function placeBetIx(gameId: bigint, marketIndex: number, yes: boolean, lamports: bigint, bettor: PublicKey) {
-  const market = marketPda(gameId, marketIndex);
-  const data = new Uint8Array(8 + 8 + 1 + 1 + 8);
-  data.set(await ixDisc("place_bet"), 0);
-  data.set(u64le(gameId), 8);
-  data[16] = marketIndex;
-  data[17] = yes ? 1 : 0;
-  data.set(u64le(lamports), 18);
-  return new TransactionInstruction({
-    programId: PROGRAM_ID,
-    keys: [
-      { pubkey: market, isSigner: false, isWritable: true },
-      { pubkey: betPda(market, bettor), isSigner: false, isWritable: true },
-      { pubkey: bettor, isSigner: true, isWritable: true },
-      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
-      // read-only: the program accepts bets only while the game is open (before lock_game)
-      { pubkey: PublicKey.findProgramAddressSync([enc.encode("game"), u64le(gameId)], PROGRAM_ID)[0], isSigner: false, isWritable: false },
-    ],
-    data: Buffer.from(data),
-  });
-}
-
-export async function claimIx(gameId: bigint, marketIndex: number, bettor: PublicKey) {
-  const market = marketPda(gameId, marketIndex);
-  const data = new Uint8Array(8 + 8 + 1);
-  data.set(await ixDisc("claim_reward"), 0);
-  data.set(u64le(gameId), 8);
-  data[16] = marketIndex;
-  return new TransactionInstruction({
-    programId: PROGRAM_ID,
-    keys: [
-      { pubkey: market, isSigner: false, isWritable: true },
-      { pubkey: betPda(market, bettor), isSigner: false, isWritable: true },
-      { pubkey: bettor, isSigner: true, isWritable: true },
-    ],
-    data: Buffer.from(data),
-  });
-}
-
 // ---- Market CRUD / agent tokens / prize pool --------------------------------
 // Instruction/account layouts mirror contracts/solsus-solana/.../lib.rs.
 // Discriminators are sha256("global:<ix>") / sha256("account:<Type>")[:8].

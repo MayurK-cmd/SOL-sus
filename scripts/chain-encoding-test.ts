@@ -10,8 +10,11 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { PublicKey } from "@solana/web3.js";
 import {
-  DISC, agentPda, gamePda, claimIx, ixCommitAndUndelegate, ixCreateGame, ixCreateMarket,
-  ixDelegateGame, ixDelegateMarket, ixFinishGame, ixRecordTick, placeBetIx, ixRegisterAgent,
+  DISC, agentPda, gamePda, ixCommitAndUndelegate, ixCreateGame, ixCreateMarket,
+  ixDelegateGame, ixDelegateMarket, ixFinishGame, ixRecordTick, ixPlaceBet, ixRegisterAgent,
+  ixOpenTicket, ixDelegateTicket, ixSettleAccounts, ixClaimTicket, ixCancelGame, ixCreateSession, ixRevokeSession,
+  ticketPda, sessionTokenPda, decodeTicket, SESSION_DISC, SESSION_PROGRAM_ID, MAX_POSITIONS, CANCEL_AFTER_SECS,
+  DLP, MAGIC_PROGRAM, MAGIC_CONTEXT, delegateBufferPda, delegationRecordPda, delegationMetadataPda,
   ixResolveMarket, ixLockGame, ixCallbackPickImposter, ixUpdateAgent, marketPda, decodeGameState, NO_IMPOSTER,
   vrfProgramIdentityPda, vrfCallbackIdentityPda, VRF_PROGRAM_ID, VRF_DEFAULT_QUEUE, VRF_EPHEMERAL_QUEUE, configPda, programDataPda, ixInitializeConfig, ixSetAdmin,
   USER_MARKET_START, ACCOUNT_DISC,
@@ -29,6 +32,7 @@ const expected = JSON.parse(readFileSync(FIXTURE, "utf8")) as {
   accounts: Record<string, string[]>;
   pda: Record<string, string | number>;
   gameStateSample: string;
+  ticketSample: string;
 };
 
 let failures = 0;
@@ -49,6 +53,9 @@ for (const [name, hexDisc] of Object.entries(DISC)) {
   const want = createHash("sha256").update(`global:${name}`).digest().subarray(0, 8).toString("hex");
   check(`disc ${name}`, hexDisc, want);
 }
+for (const [name, hexDisc] of Object.entries(SESSION_DISC)) {
+  check(`session disc ${name}`, hexDisc, createHash("sha256").update(`global:${name}`).digest().subarray(0, 8).toString("hex"));
+}
 for (const [name, hexDisc] of Object.entries(ACCOUNT_DISC)) {
   check(`account disc ${name}`, hexDisc, createHash("sha256").update(`account:${name}`).digest().subarray(0, 8).toString("hex"));
 }
@@ -63,28 +70,36 @@ const ones = new PublicKey(new Uint8Array(32).fill(1)); // matches `k` in tests/
 const built: Record<string, { data: Uint8Array; keys: { isSigner: boolean; isWritable: boolean }[] }> = {
   register_agent: ixRegisterAgent(authority, "Red"),
   update_agent: ixUpdateAgent(authority, "Red", true),
-  create_game: ixCreateGame(authority, GAME, HASH, ["Red", "Blue"]),
+  create_game: ixCreateGame(authority, GAME, HASH, ["Red", "Blue"], ones),
   create_market: ixCreateMarket(authority, GAME, 3, "Will the Crew win?"),
   delegate_game: ixDelegateGame(authority, GAME),
   delegate_market: ixDelegateMarket(authority, GAME, 3),
   lock_game: ixLockGame(authority, GAME, Buffer.from(HASH, "hex"), VRF_EPHEMERAL_QUEUE),
   callback_pick_imposter: ixCallbackPickImposter(GAME, Buffer.from(HASH, "hex")),
   record_game_tick: ixRecordTick(authority, GAME, "KILL", "Red", "{}"),
-  place_bet: placeBetIx(GAME, 3, true, 100_000_000n, bettor),
+  place_bet: ixPlaceBet(GAME, 3, true, 100_000_000n, bettor, ones),
+  place_bet_no_session: ixPlaceBet(GAME, 3, true, 100_000_000n, bettor),
+  open_ticket: ixOpenTicket(bettor, GAME, 250_000_000n),
+  delegate_ticket: ixDelegateTicket(bettor, GAME),
+  settle_accounts: ixSettleAccounts(authority, GAME, [ticketPda(GAME, bettor)]),
+  claim_ticket: ixClaimTicket(GAME, bettor, []),
+  cancel_game: ixCancelGame(authority, GAME),
+  create_session_v2: ixCreateSession(ones, bettor, 1_700_003_600, 10_000_000n),
+  revoke_session_v2: ixRevokeSession(ones, bettor),
   finish_game: ixFinishGame(authority, GAME, "Red", "CREW", [true, false, true], HASH),
   commit_and_undelegate_game: ixCommitAndUndelegate(authority, GAME, []),
   resolve_market_base: ixResolveMarket(authority, GAME, 3, true),
-  claim_reward: claimIx(GAME, 3, bettor),
   initialize_config: ixInitializeConfig(authority, ones),
   set_admin: ixSetAdmin(authority, ones),
 };
 
 for (const [name, ix] of Object.entries(built)) {
-  check(`data ${name}`, hex(ix.data), expected.data[name]);
+  check(`data ${name}`, hex(ix.data), expected.data[name.replace(/_no_session$/, "")]);
   const want = expected.accounts[name];
   const got = flags(ix);
-  // commit_and_undelegate_game appends the delegated markets as remaining accounts
-  check(`accounts ${name}`, name === "commit_and_undelegate_game" ? got.slice(0, want.length) : got, want);
+  // these append the accounts to commit (markets, tickets) as remaining accounts
+  const withRemaining = name === "commit_and_undelegate_game" || name === "settle_accounts";
+  check(`accounts ${name}`, withRemaining ? got.slice(0, want.length) : got, want);
 }
 
 // 3. PDAs
@@ -101,15 +116,40 @@ check("pda vrf callback identity", vrfCallbackIdentityPda().toBase58(), expected
 check("vrf program", VRF_PROGRAM_ID.toBase58(), expected.pda.vrfProgram);
 check("vrf base queue", VRF_DEFAULT_QUEUE.toBase58(), expected.pda.vrfDefaultQueue);
 check("vrf ephemeral queue", VRF_EPHEMERAL_QUEUE.toBase58(), expected.pda.vrfEphemeralQueue);
+check("pda ticket", ticketPda(GAME, ones).toBase58(), expected.pda.ticket);
+check("session program", SESSION_PROGRAM_ID.toBase58(), expected.pda.sessionProgram);
+check("pda session token v2", sessionTokenPda(ones, ones).toBase58(), expected.pda.sessionTokenV2);
+check("MAX_POSITIONS", MAX_POSITIONS, expected.pda.maxPositions);
+check("CANCEL_AFTER_SECS", CANCEL_AFTER_SECS, expected.pda.cancelAfterSecs);
+check("delegation program", DLP.toBase58(), expected.pda.delegationProgram);
+check("delegate buffer pda", delegateBufferPda(ticketPda(GAME, ones)).toBase58(), expected.pda.delegateBufferTicket);
+check("delegation record pda", delegationRecordPda(ticketPda(GAME, ones)).toBase58(), expected.pda.delegationRecordTicket);
+check("delegation metadata pda", delegationMetadataPda(ticketPda(GAME, ones)).toBase58(), expected.pda.delegationMetadataTicket);
+check("magic program", MAGIC_PROGRAM.toBase58(), expected.pda.magicProgram);
+check("magic context", MAGIC_CONTEXT.toBase58(), expected.pda.magicContext);
+// session-signed bets pass the SessionTokenV2 for (session signer, owner); owner-signed ones pass the program id
+check("place_bet session account", built.place_bet && (ixPlaceBet(GAME, 3, true, 1n, bettor, ones).keys[4].pubkey.toBase58()), sessionTokenPda(ones, bettor).toBase58());
+check("place_bet no-session account", ixPlaceBet(GAME, 3, true, 1n, bettor).keys[4].pubkey.toBase58(), expected.programId);
+{
+  const t = decodeTicket(Buffer.from(expected.ticketSample, "hex"));
+  check("Ticket decode", {
+    gameId: String(t.gameId), owner: t.owner.toBase58(), balance: String(t.balance), deposited: String(t.deposited),
+    positions: t.positions.map((p) => [p.marketIndex, String(p.yes), String(p.no)]),
+  }, {
+    gameId: String(GAME), owner: ones.toBase58(), balance: "88000", deposited: "100000",
+    positions: [[3, "5000", "0"], [130, "0", "7000"]],
+  });
+}
 // GameState decoder against an account the program itself serialised
 {
   const g = decodeGameState(Buffer.from(expected.gameStateSample, "hex"));
   check("GameState decode", {
     gameId: String(g.gameId), status: g.status, colours: g.agentColours, imposter: g.imposterColour, winner: g.winner,
     tick: String(g.tickCount), imposterIndex: g.imposterIndex, rnd: hex(g.vrfRandomness), hash: hex(g.gameHash),
+    validator: g.erValidator.toBase58(), createdAt: g.createdAt,
   }, {
     gameId: String(GAME), status: "Locked", colours: ["Red", "Blue", "Lime"], imposter: "Blue", winner: "CREW",
-    tick: "42", imposterIndex: 1, rnd: "05".repeat(32), hash: HASH,
+    tick: "42", imposterIndex: 1, rnd: "05".repeat(32), hash: HASH, validator: ones.toBase58(), createdAt: 1_700_000_123,
   });
 }
 check("USER_MARKET_START (browser)", browser.USER_MARKET_START, expected.pda.userMarketStart);
@@ -119,7 +159,6 @@ void (async () => {
   check("accounts create_market (browser)", flags(browserMarket), expected.accounts.create_market);
   check("data create_market (browser)", hex(browserMarket.data), expected.data.create_market);
   const browserBuilt: Record<string, { data: Uint8Array; keys: { isSigner: boolean; isWritable: boolean }[] }> = {
-    place_bet: await browser.placeBetIx(BigInt(GAME), 3, true, 100_000_000n, bettor),
     create_agent_token: await browser.createAgentTokenIx("Red", "balanced", 1_000n, authority),
     create_prize_pool: await browser.createPrizePoolIx(BigInt(GAME), ones, authority),
     create_token_reward: await browser.createTokenRewardIx(BigInt(GAME), "Red", 100, authority),

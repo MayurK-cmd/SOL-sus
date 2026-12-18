@@ -1,7 +1,8 @@
 // End-to-end on-chain test against the deployed program (devnet).
 // Exercises: agent-token create/buy/sell + trading lock, prize pool
 // create/deposit/distribute/claim/platform-fee, and market create/update/
-// bet/delete. Uses a fresh keypair funded with 1 SOL from a funded devnet
+// delete, betting tickets (open/bet/session-key bet/lock/VRF/finish/claim)
+// and the cancel-and-refund path. Uses a fresh keypair funded with 1 SOL from a funded devnet
 // wallet (the devnet RPC faucet is closed): set SOLANA_KEYPAIR_PATH (or
 // E2E_FUNDER_KEYPAIR) to a keypair JSON with devnet SOL, e.g. the deploy
 // wallet at ~/.config/solana/id.json (WSL path is auto-detected).
@@ -19,9 +20,12 @@ import {
   claimPrizeRewardIx, createAgentTokenIx, createMarketIx, createPrizePoolIx, createTokenRewardIx, decodeAgentToken,
   decodeMarket, decodePrizePool, decodeTokenReward, deleteMarketIx, depositPrizeIx,
   distributePrizeRewardsIx, marketPda, prizeClaimPda, prizePoolPda, sellAgentTokensIx,
-  setAgentTradingIx, tokenRewardPda, updateMarketIx, ataAddress, placeBetIx, fetchConfigAdmin, USER_MARKET_START,
+  setAgentTradingIx, tokenRewardPda, updateMarketIx, ataAddress, fetchConfigAdmin, USER_MARKET_START,
 } from "../src/chain/program";
-import { GAME_STATUS, NO_IMPOSTER, VRF_DEFAULT_QUEUE, decodeGameState, gamePda, ixCreateGame, ixLockGame } from "../src/chain/ix";
+import {
+  GAME_STATUS, NO_IMPOSTER, VRF_DEFAULT_QUEUE, decodeGameState, decodeTicket, gamePda, ixCancelGame, ixClaimTicket, ixCreateGame,
+  ixCreateSession, ixFinishGame, ixLockGame, ixOpenTicket, ixPlaceBet, ixResolveMarket, ixRevokeSession, ticketPda,
+} from "../src/chain/ix";
 import { randomBytes } from "node:crypto";
 
 const conn = new Connection(RPC_URL, "confirmed");
@@ -44,14 +48,15 @@ function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`assert: ${msg}`);
 }
 
-async function send(kp: Keypair, ix: TransactionInstruction): Promise<string> {
+async function send(kp: Keypair, ix: TransactionInstruction, ...cosigners: Keypair[]): Promise<string> {
   const tx = new Transaction().add(ix);
   tx.feePayer = kp.publicKey;
   const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash();
   tx.recentBlockhash = blockhash;
-  tx.sign(kp);
+  tx.sign(kp, ...cosigners);
   const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: false });
-  await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
+  const res = await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
+  if (res.value.err) throw new Error(`transaction ${sig} failed: ${JSON.stringify(res.value.err)}`);
   return sig;
 }
 
@@ -227,10 +232,31 @@ async function main() {
     assert(gs.status === "Created" && gs.imposterIndex === NO_IMPOSTER, "game open, no Imposter yet");
   });
 
-  await step("place_bet 0.001 SOL YES", async () => {
-    await send(kp, await placeBetIx(gameId, mktIndex, true, 1_000_000n, kp.publicKey));
+  await step("open_ticket deposits 0.01 SOL for the game", async () => {
+    await send(kp, ixOpenTicket(kp.publicKey, gameId, 10_000_000n));
+    const t = decodeTicket((await conn.getAccountInfo(ticketPda(gameId, kp.publicKey)))!.data);
+    assert(t.balance === 10_000_000n && t.owner.equals(kp.publicKey), "ticket funded");
+  });
+
+  await step("place_bet 0.001 SOL YES from the ticket (wallet signs)", async () => {
+    await send(kp, ixPlaceBet(gameId, mktIndex, true, 1_000_000n, kp.publicKey));
     const m = decodeMarket((await conn.getAccountInfo(marketPda(gameId, mktIndex)))!.data);
     assert(m.yesPool === 1_000_000n, "yes pool credited");
+  });
+
+  // MagicBlock session key (gpl_session SessionTokenV2): a throwaway key bets for the wallet.
+  const sessionKey = Keypair.generate();
+  await step("create_session_v2 + place_bet 0.002 SOL NO signed by the session key", async () => {
+    await send(kp, ixCreateSession(sessionKey.publicKey, kp.publicKey, Math.floor(Date.now() / 1000) + 600, 5_000_000n), sessionKey);
+    await send(sessionKey, ixPlaceBet(gameId, mktIndex, false, 2_000_000n, kp.publicKey, sessionKey.publicKey));
+    const t = decodeTicket((await conn.getAccountInfo(ticketPda(gameId, kp.publicKey)))!.data);
+    assert(t.balance === 7_000_000n, `ticket balance ${t.balance} == 0.007 SOL`);
+    assert(t.positions[0]?.yes === 1_000_000n && t.positions[0]?.no === 2_000_000n, "position recorded for the owner");
+  });
+  await expectFail("place_bet with a random key and no session (NotTicketOwner)", async () => {
+    const rando = Keypair.generate();
+    await transfer(kp, rando.publicKey, 1_000_000);
+    return send(rando, ixPlaceBet(gameId, mktIndex, true, 1_000_000n, kp.publicKey, rando.publicKey, false));
   });
 
   await step("lock_game closes betting and requests VRF (base-layer queue)", async () => {
@@ -239,17 +265,53 @@ async function main() {
     assert(gs.status === "Locked" || gs.status === "Running", `game locked (status ${gs.status})`);
   });
   await expectFail("place_bet after lock (BettingClosed)", async () =>
-    send(kp, await placeBetIx(gameId, mktIndex, true, 1_000_000n, kp.publicKey)));
+    send(sessionKey, ixPlaceBet(gameId, mktIndex, true, 1_000_000n, kp.publicKey, sessionKey.publicKey)));
+  let imposter = "";
   await step("VRF callback picks the Imposter", async () => {
     for (let i = 0; i < 60; i++) {
       const gs = decodeGameState((await conn.getAccountInfo(gamePda(Number(gameId))))!.data);
       if (gs.status === "Running" && gs.imposterIndex !== NO_IMPOSTER) {
-        console.log(`  imposter: ${gs.agentColours[gs.imposterIndex]} (index ${gs.imposterIndex}, status ${GAME_STATUS.indexOf(gs.status)})`);
+        imposter = gs.agentColours[gs.imposterIndex];
+        console.log(`  imposter: ${imposter} (index ${gs.imposterIndex}, status ${GAME_STATUS.indexOf(gs.status)})`);
         return;
       }
       await new Promise((r) => setTimeout(r, 1000));
     }
     throw new Error("no VRF callback within 60 s");
+  });
+
+  await step("finish_game + resolve the user market YES", async () => {
+    await send(kp, ixFinishGame(kp.publicKey, gameId, imposter, "CREW", [], "00".repeat(32)));
+    await send(kp, ixResolveMarket(kp.publicKey, gameId, mktIndex, true));
+    const m = decodeMarket((await conn.getAccountInfo(marketPda(gameId, mktIndex)))!.data);
+    assert(m.resolved && m.outcome, "market resolved YES");
+  });
+
+  await step("claim_ticket pays winnings + unbet balance and closes the ticket", async () => {
+    const before = await conn.getBalance(kp.publicKey);
+    await send(kp, ixClaimTicket(gameId, kp.publicKey, [mktIndex]));
+    assert((await conn.getAccountInfo(ticketPda(gameId, kp.publicKey))) === null, "ticket closed");
+    // only bettor in the market: wins the whole 0.003 SOL pool, plus 0.007 SOL unbet, plus ticket rent, minus the fee
+    const gained = (await conn.getBalance(kp.publicKey)) - before;
+    assert(gained > 10_000_000, `received ${gained} lamports (> 0.01 SOL)`);
+  });
+
+  await step("revoke_session_v2", async () => {
+    await send(kp, ixRevokeSession(sessionKey.publicKey, kp.publicKey));
+  });
+
+  // Cancel path: a game the resolver abandons refunds tickets at face value.
+  const cancelId = gameId + 1n;
+  await step(`cancel_game ${cancelId} refunds bets`, async () => {
+    await send(kp, ixCreateGame(kp.publicKey, Number(cancelId), "00", ["Red", "Blue"]));
+    await send(kp, await createMarketIx(cancelId, USER_MARKET_START, "E2E: cancelled market", kp.publicKey));
+    await send(kp, ixOpenTicket(kp.publicKey, cancelId, 3_000_000n));
+    await send(kp, ixPlaceBet(cancelId, USER_MARKET_START, true, 2_000_000n, kp.publicKey));
+    await send(kp, ixCancelGame(kp.publicKey, cancelId));
+    assert(decodeGameState((await conn.getAccountInfo(gamePda(cancelId)))!.data).status === "Cancelled", "game cancelled");
+    await send(kp, ixClaimTicket(cancelId, kp.publicKey, [USER_MARKET_START]));
+    const m = decodeMarket((await conn.getAccountInfo(marketPda(cancelId, USER_MARKET_START)))!.data);
+    assert(m.yesPool === 0n, "stake refunded from the market");
   });
 
   await step("delete_market blocked once bets exist", async () => {
