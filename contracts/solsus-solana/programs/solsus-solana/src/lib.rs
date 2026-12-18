@@ -27,10 +27,17 @@ pub mod solsus_solana {
     /// Replaces: AgentRegistry.registerAgent(name)
     pub fn register_agent(ctx: Context<RegisterAgent>, colour: String) -> Result<()> {
         let s = &mut ctx.accounts.agent_stats;
-        s.colour = colour.clone();
-        s.authority = ctx.accounts.authority.key();
-        s.bump = ctx.bumps.agent_stats;
-        emit!(AgentCreated { colour, authority: ctx.accounts.authority.key() });
+        let caller = ctx.accounts.authority.key();
+        // init_if_needed: the owner is fixed by the first registration. Later calls are
+        // no-ops for the owner and rejected for anyone else, so a colour can't be taken over.
+        if s.authority == Pubkey::default() {
+            s.colour = colour.clone();
+            s.authority = caller;
+            s.bump = ctx.bumps.agent_stats;
+            emit!(AgentCreated { colour, authority: caller });
+        } else {
+            require!(s.authority == caller, SolSusError::NotAgentAuthority);
+        }
         Ok(())
     }
 
