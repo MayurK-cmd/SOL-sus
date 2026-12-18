@@ -3,7 +3,7 @@
 //! Borsh instead of using an IDL, so this test is what keeps the two in sync.
 //!
 //!     cargo test --test encoding -- --nocapture      (writes target/chain-expected.json)
-use anchor_lang::{InstructionData, ToAccountMetas};
+use anchor_lang::{AccountSerialize, InstructionData, ToAccountMetas};
 use solsus_solana::{instruction as ix, ID};
 
 fn hex(b: &[u8]) -> String {
@@ -23,6 +23,18 @@ const GAME: u64 = 1_700_000_000;
 #[test]
 fn dump_encoding() {
     let k = anchor_lang::prelude::Pubkey::new_from_array([1u8; 32]);
+    // A GameState serialised by the program's own Anchor code, for the client's decoder.
+    let game_state_sample = {
+        let gs = solsus_solana::GameState {
+            game_id: GAME, game_hash: HASH, status: solsus_solana::GameStatus::Locked, resolver: k,
+            agent_colours: vec!["Red".into(), "Blue".into(), "Lime".into()],
+            imposter_colour: "Blue".into(), winner: "CREW".into(), tick_count: 42, bump: 254,
+            imposter_index: 1, vrf_randomness: [5u8; 32],
+        };
+        let mut buf = Vec::new();
+        gs.try_serialize(&mut buf).unwrap();
+        hex(&buf)
+    };
     let out = serde_json::json!({
         "programId": ID.to_string(),
         "data": {
@@ -32,7 +44,8 @@ fn dump_encoding() {
             "create_market": hex(&ix::CreateMarket { game_id: GAME, market_index: 3, question: "Will the Crew win?".into() }.data()),
             "delegate_game": hex(&ix::DelegateGame { game_id: GAME }.data()),
             "delegate_market": hex(&ix::DelegateMarket { game_id: GAME, market_index: 3 }.data()),
-            "start_game": hex(&ix::StartGame { _game_id: GAME }.data()),
+            "lock_game": hex(&ix::LockGame { _game_id: GAME, caller_seed: HASH }.data()),
+            "callback_pick_imposter": hex(&ix::CallbackPickImposter { randomness: HASH }.data()),
             "record_game_tick": hex(&ix::RecordGameTick { game_id: GAME, event_type: "KILL".into(), agent_colour: "Red".into(), data_json: "{}".into() }.data()),
             "place_bet": hex(&ix::PlaceBet { _game_id: GAME, _market_index: 3, yes: true, amount_lamports: 100_000_000 }.data()),
             "finish_game": hex(&ix::FinishGame { game_id: GAME, imposter_colour: "Red".into(), winner: "CREW".into(), outcomes: vec![true, false, true], replay_hash: HASH }.data()),
@@ -58,9 +71,12 @@ fn dump_encoding() {
                 buffer_market_state: k, delegation_record_market_state: k, delegation_metadata_market_state: k,
                 market_state: k, payer: k, owner_program: k, delegation_program: k, system_program: k,
             }),
-            "start_game": metas(&solsus_solana::__client_accounts_update_game_state::UpdateGameState { game_state: k, resolver: k }),
+            "lock_game": metas(&solsus_solana::__client_accounts_lock_game::LockGame {
+                payer: k, game_state: k, oracle_queue: k, program_identity: k, vrf_program: k, slot_hashes: k, system_program: k,
+            }),
+            "callback_pick_imposter": metas(&solsus_solana::__client_accounts_callback_pick_imposter::CallbackPickImposter { vrf_program_identity: k, game_state: k }),
             "record_game_tick": metas(&solsus_solana::__client_accounts_record_game_tick::RecordGameTick { game_state: k, authority: k }),
-            "place_bet": metas(&solsus_solana::__client_accounts_place_bet::PlaceBet { market_state: k, bet_record: k, bettor: k, system_program: k }),
+            "place_bet": metas(&solsus_solana::__client_accounts_place_bet::PlaceBet { market_state: k, bet_record: k, bettor: k, system_program: k, game_state: k }),
             "finish_game": metas(&solsus_solana::__client_accounts_finish_game::FinishGame { game_state: k, authority: k }),
             "commit_and_undelegate_game": metas(&solsus_solana::__client_accounts_commit_game::CommitGame { payer: k, game_state: k, magic_program: k, magic_context: k }),
             "resolve_market_base": metas(&solsus_solana::__client_accounts_resolve_market_base::ResolveMarketBase { game_state: k, market_state: k, authority: k }),
@@ -83,7 +99,14 @@ fn dump_encoding() {
             "config": anchor_lang::prelude::Pubkey::find_program_address(&[b"config"], &ID).0.to_string(),
             "programData": anchor_lang::prelude::Pubkey::find_program_address(&[ID.as_ref()], &anchor_lang::solana_program::bpf_loader_upgradeable::ID).0.to_string(),
             "userMarketStart": solsus_solana::USER_MARKET_START,
+            "noImposter": solsus_solana::NO_IMPOSTER,
+            "vrfIdentity": anchor_lang::prelude::Pubkey::find_program_address(&[b"identity"], &ID).0.to_string(),
+            "vrfCallbackIdentity": ephemeral_rollups_sdk::vrf::consts::scoped_vrf_identity(&ID).to_string(),
+            "vrfProgram": ephemeral_rollups_sdk::vrf::consts::VRF_PROGRAM_ID.to_string(),
+            "vrfDefaultQueue": ephemeral_rollups_sdk::vrf::consts::DEFAULT_QUEUE.to_string(),
+            "vrfEphemeralQueue": ephemeral_rollups_sdk::vrf::consts::DEFAULT_EPHEMERAL_QUEUE.to_string(),
         },
+        "gameStateSample": game_state_sample,
     });
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/chain-expected.json");
     std::fs::write(&path, serde_json::to_string_pretty(&out).unwrap()).unwrap();

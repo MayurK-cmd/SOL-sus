@@ -205,7 +205,10 @@ export default function Betting() {
       toast(`${yes ? "YES" : "NO"} bet confirmed: ${sig.slice(0, 16)}...`, "success");
       setTimeout(fetchMarkets, 2000);
     } catch (e) {
-      toast("Bet failed: " + (e instanceof Error ? e.message : String(e)), "error");
+      const msg = e instanceof Error ? e.message : String(e);
+      // SolSusError::BettingClosed = 6021 (0x1785): lock_game has run for this game
+      if (/BettingClosed|0x1785|6021/.test(msg)) toast("Betting is closed for this match: the Imposter is being picked or the match has started.", "error");
+      else toast("Bet failed: " + msg, "error");
     } finally {
       setBusy(null);
     }

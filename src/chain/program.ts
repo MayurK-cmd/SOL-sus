@@ -122,6 +122,8 @@ export async function placeBetIx(gameId: bigint, marketIndex: number, yes: boole
       { pubkey: betPda(market, bettor), isSigner: false, isWritable: true },
       { pubkey: bettor, isSigner: true, isWritable: true },
       { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+      // read-only: the program accepts bets only while the game is open (before lock_game)
+      { pubkey: PublicKey.findProgramAddressSync([enc.encode("game"), u64le(gameId)], PROGRAM_ID)[0], isSigner: false, isWritable: false },
     ],
     data: Buffer.from(data),
   });

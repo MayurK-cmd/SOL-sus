@@ -6,21 +6,27 @@
 // (/api/match/stream). Viewers only render what they receive.
 //
 // Fairness:
+//  - Nobody knows the Imposter while bets are open, the server included. The pre-game countdown
+//    runs on a placeholder match (it only shows the agents and the timer, which depend on the seed
+//    alone). When it ends the server sends lock_game, which closes betting on-chain and asks
+//    MagicBlock VRF to pick the Imposter; the match pauses until the VRF callback lands, then the
+//    real match `new Sim(map, { seed, imposter })` takes over. finish_game rejects any other
+//    Imposter. Without CHAIN_WRITER the pick is a local crypto-random draw instead.
 //  - The seed comes from node:crypto and stays on the server until the match is over. Its
 //    commitment sha256("solsus-seed:<seed>") is what create_game stores on-chain, and the seed is
-//    published afterwards, so anyone can re-run `new Sim(map, { seed })` and check the winner and
-//    the replay hash (scripts/match-server-test.ts does exactly this).
-//  - During the pre-game betting window the stream hides who the Imposter is: the snapshot's
-//    `imposter` is null and the setup log line naming them is held back until play starts.
+//    published afterwards, so anyone can re-run `new Sim(map, { seed, imposter })` (imposter from
+//    GameState on-chain) and check the winner and the replay hash (scripts/match-server-test.ts).
+//  - The stream also withholds the Imposter until play starts: the snapshot's `imposter` is null
+//    and the setup log line naming them is held back.
 //
 // Runs only on a long-lived Node host (`next start` / `next dev`), like the rest of the chain writer.
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { FPS } from "~/engine/constants";
 import { Sim, type MapData, type SimEvent, type Snapshot } from "~/engine/sim";
 import { buildReplay } from "~/chain/replay";
-import { chainEnabled, endOnChain, startOnChain, tickOnChain } from "~/server/chain";
+import { chainEnabled, endOnChain, lockOnChain, startOnChain, tickOnChain } from "~/server/chain";
 
 /** What viewers receive. `imposter` is null while bets are open. */
 export type PublicSnapshot = Omit<Snapshot, "imposter"> & { imposter: Snapshot["imposter"] | null };
@@ -37,6 +43,10 @@ export interface MatchInfo {
   chainGameId: number | null;
   chainStatus: string;
   winner: "CREW" | "IMPOSTER" | null;
+  /** Revealed once the match is over (also on-chain in GameState after the VRF callback). */
+  imposter: string | null;
+  /** How the Imposter was picked: MagicBlock VRF on-chain, or a local draw when not recording. */
+  imposterSource: "vrf" | "local" | null;
   replayHash: string | null;
   startedAt: number;
 }
@@ -64,6 +74,8 @@ export interface MatchHostOptions {
   /** Fixed seed (tests only). */
   seed?: number;
   map?: MapData;
+  /** Override the Imposter pick at the lock (tests only). */
+  pickImposter?: (colours: string[]) => Promise<string>;
 }
 
 export class MatchHost {
@@ -82,7 +94,12 @@ export class MatchHost {
   private chainFailed = false;
   private running = false;
   private currentSeed: number | null = null;
-  private readonly opts: Required<Omit<MatchHostOptions, "seed" | "map">> & Pick<MatchHostOptions, "seed" | "map">;
+  private map: MapData | null = null;
+  /** Set while the match is paused at the end of the betting window, waiting for the Imposter. */
+  private locking: Promise<void> | null = null;
+  private imposterPicked = false;
+  private readonly opts: Required<Omit<MatchHostOptions, "seed" | "map" | "pickImposter">> &
+    Pick<MatchHostOptions, "seed" | "map" | "pickImposter">;
 
   constructor(opts: MatchHostOptions = {}) {
     this.opts = {
@@ -92,6 +109,7 @@ export class MatchHost {
       alwaysOn: opts.alwaysOn ?? process.env.MATCH_ALWAYS_ON === "1",
       seed: opts.seed,
       map: opts.map,
+      pickImposter: opts.pickImposter,
     };
   }
 
@@ -142,7 +160,7 @@ export class MatchHost {
   }
 
   private redacting() {
-    return this.sim?.phase === "pregame";
+    return this.sim?.phase === "pregame" || !this.imposterPicked;
   }
 
   publicSnapshot(s: Sim): PublicSnapshot {
@@ -175,8 +193,13 @@ export class MatchHost {
     const seed = this.opts.seed ?? randomBytes(4).readUInt32LE(0);
     this.currentSeed = seed; // private until the match is over
     const seedCommit = seedCommitment(seed);
-    const sim = new Sim(this.loadMap(), { seed, onEvent: (e) => this.onEvent(e) });
+    this.map = this.loadMap();
+    // Placeholder for the betting window: same agents and spawns as the real match (seed only),
+    // but its Imposter is never used or shown. The real one is picked at the lock.
+    const sim = new Sim(this.map, { seed, onEvent: (e) => this.onEvent(e) });
     this.sim = sim;
+    this.imposterPicked = false;
+    this.locking = null;
     this.sentEv = 0;
     this.held = [];
     this.lastSnapTick = -SNAP_EVERY;
@@ -190,6 +213,8 @@ export class MatchHost {
       chainGameId: null,
       chainStatus: this.opts.chain ? "creating game + markets on-chain…" : "not recorded on-chain (CHAIN_WRITER off)",
       winner: null,
+      imposter: null,
+      imposterSource: null,
       replayHash: null,
       startedAt: Date.now(),
     };
@@ -209,7 +234,10 @@ export class MatchHost {
     this.setInfo({ status: "running" });
 
     if (!this.opts.realtime) {
-      while (sim.phase !== "over") this.advance(1);
+      while (this.sim!.phase !== "over") {
+        if (this.locking) await this.locking;
+        this.advance(1);
+      }
       return;
     }
     let last = process.hrtime.bigint();
@@ -228,14 +256,70 @@ export class MatchHost {
   }
 
   private advance(ticks: number) {
+    if (this.locking) return; // paused at the end of the betting window
     const sim = this.sim!;
-    for (let i = 0; i < ticks && sim.phase !== "over"; i++) sim.step();
+    for (let i = 0; i < ticks && sim.phase !== "over"; i++) {
+      // stop one tick before the pre-game would flip to play, and lock + pick the Imposter first
+      if (!this.imposterPicked && (sim.phase !== "pregame" || sim.preGameTimer >= sim.preGameTicks - 1)) {
+        this.beginLock();
+        break;
+      }
+      sim.step();
+    }
     this.flushEvents();
     if (sim.tick - this.lastSnapTick >= SNAP_EVERY || sim.phase === "over") {
       this.lastSnapTick = sim.tick;
       this.emit({ t: "snap", s: this.publicSnapshot(sim) });
     }
     if (sim.phase === "over" && this.info?.status !== "over") void this.finish();
+  }
+
+  /** Close betting, get the Imposter (VRF when recording), then swap in the real match. */
+  private beginLock() {
+    const placeholder = this.sim!;
+    this.locking = (async () => {
+      const { imposter: picked, source } = await this.pickImposter(placeholder.allColours);
+      const imposter = placeholder.allColours.find((c) => c === picked);
+      if (!imposter) throw new Error(`picked Imposter ${picked} is not an agent in this match`);
+      const real = new Sim(this.map!, { seed: this.currentSeed!, imposter, onEvent: (e) => this.onEvent(e) });
+      if (real.allColours.join() !== placeholder.allColours.join() || real.imposter !== imposter) {
+        throw new Error("real match does not line up with the placeholder"); // would mean the sim is not deterministic
+      }
+      real.preGameTimer = placeholder.preGameTimer;
+      this.sim = real;
+      this.held = []; // the placeholder's own "Imposter:" line is discarded, never sent
+      this.sentEv = 1; // "Match started" was already streamed by the placeholder
+      this.imposterPicked = true;
+      // flush now, while still pre-game, so the real "Imposter:" line is held until trading_locked
+      this.flushEvents();
+      this.setInfo({ imposterSource: source });
+    })()
+      .catch((e) => {
+        // cannot happen unless the sim stops being deterministic; end the match loop loudly
+        this.setInfo({ chainStatus: `match aborted: ${e instanceof Error ? e.message : String(e)}` });
+        this.stop();
+      })
+      .finally(() => {
+        this.locking = null;
+      });
+  }
+
+  private async pickImposter(colours: string[]): Promise<{ imposter: string; source: "vrf" | "local" }> {
+    if (this.opts.pickImposter) return { imposter: await this.opts.pickImposter(colours), source: "local" };
+    const gameId = this.info?.chainGameId;
+    if (this.opts.chain && gameId != null && !this.chainFailed) {
+      this.setInfo({ chainStatus: `game ${gameId}: betting locked, MagicBlock VRF picking the Imposter…` });
+      await this.chainQ;
+      try {
+        const imposter = await lockOnChain(gameId);
+        this.setInfo({ chainStatus: `game ${gameId}: bets closed, Imposter picked by MagicBlock VRF` });
+        return { imposter, source: "vrf" };
+      } catch (e) {
+        this.chainFailed = true;
+        this.setInfo({ chainStatus: `chain lock failed (${e instanceof Error ? e.message : String(e)}); match continues unrecorded` });
+      }
+    }
+    return { imposter: colours[randomInt(colours.length)], source: "local" };
   }
 
   /** Stream new log entries; the Imposter line is held back until the betting window closes. */
@@ -270,7 +354,7 @@ export class MatchHost {
     const sim = this.sim!;
     const r = await buildReplay(sim);
     const winner = sim.winner as "CREW" | "IMPOSTER";
-    this.setInfo({ status: "over", winner, replayHash: r.hash, seed: this.currentSeed });
+    this.setInfo({ status: "over", winner, imposter: sim.imposter, replayHash: r.hash, seed: this.currentSeed });
     this.lastReplay = { info: this.info!, events: r.events };
 
     if (this.opts.chain && this.info!.chainGameId != null) {

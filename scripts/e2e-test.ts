@@ -21,6 +21,8 @@ import {
   distributePrizeRewardsIx, marketPda, prizeClaimPda, prizePoolPda, sellAgentTokensIx,
   setAgentTradingIx, tokenRewardPda, updateMarketIx, ataAddress, placeBetIx, fetchConfigAdmin, USER_MARKET_START,
 } from "../src/chain/program";
+import { GAME_STATUS, NO_IMPOSTER, VRF_DEFAULT_QUEUE, decodeGameState, gamePda, ixCreateGame, ixLockGame } from "../src/chain/ix";
+import { randomBytes } from "node:crypto";
 
 const conn = new Connection(RPC_URL, "confirmed");
 const devnet = new Connection("https://api.devnet.solana.com", "confirmed");
@@ -218,10 +220,36 @@ async function main() {
     assert(m.question === "E2E updated: will Blue be ejected?", "question updated");
   });
 
+  // Bets need an open game: create one (admin) so this user market belongs to a real match.
+  await step(`create_game ${gameId} (admin)`, async () => {
+    await send(kp, ixCreateGame(kp.publicKey, Number(gameId), "00", ["Red", "Blue", "Green"]));
+    const gs = decodeGameState((await conn.getAccountInfo(gamePda(Number(gameId))))!.data);
+    assert(gs.status === "Created" && gs.imposterIndex === NO_IMPOSTER, "game open, no Imposter yet");
+  });
+
   await step("place_bet 0.001 SOL YES", async () => {
     await send(kp, await placeBetIx(gameId, mktIndex, true, 1_000_000n, kp.publicKey));
     const m = decodeMarket((await conn.getAccountInfo(marketPda(gameId, mktIndex)))!.data);
     assert(m.yesPool === 1_000_000n, "yes pool credited");
+  });
+
+  await step("lock_game closes betting and requests VRF (base-layer queue)", async () => {
+    await send(kp, ixLockGame(kp.publicKey, Number(gameId), randomBytes(32), VRF_DEFAULT_QUEUE));
+    const gs = decodeGameState((await conn.getAccountInfo(gamePda(Number(gameId))))!.data);
+    assert(gs.status === "Locked" || gs.status === "Running", `game locked (status ${gs.status})`);
+  });
+  await expectFail("place_bet after lock (BettingClosed)", async () =>
+    send(kp, await placeBetIx(gameId, mktIndex, true, 1_000_000n, kp.publicKey)));
+  await step("VRF callback picks the Imposter", async () => {
+    for (let i = 0; i < 60; i++) {
+      const gs = decodeGameState((await conn.getAccountInfo(gamePda(Number(gameId))))!.data);
+      if (gs.status === "Running" && gs.imposterIndex !== NO_IMPOSTER) {
+        console.log(`  imposter: ${gs.agentColours[gs.imposterIndex]} (index ${gs.imposterIndex}, status ${GAME_STATUS.indexOf(gs.status)})`);
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    throw new Error("no VRF callback within 60 s");
   });
 
   await step("delete_market blocked once bets exist", async () => {

@@ -12,7 +12,8 @@ import { PublicKey } from "@solana/web3.js";
 import {
   DISC, agentPda, gamePda, claimIx, ixCommitAndUndelegate, ixCreateGame, ixCreateMarket,
   ixDelegateGame, ixDelegateMarket, ixFinishGame, ixRecordTick, placeBetIx, ixRegisterAgent,
-  ixResolveMarket, ixStartGame, ixUpdateAgent, marketPda, configPda, programDataPda, ixInitializeConfig, ixSetAdmin,
+  ixResolveMarket, ixLockGame, ixCallbackPickImposter, ixUpdateAgent, marketPda, decodeGameState, NO_IMPOSTER,
+  vrfProgramIdentityPda, vrfCallbackIdentityPda, VRF_PROGRAM_ID, VRF_DEFAULT_QUEUE, VRF_EPHEMERAL_QUEUE, configPda, programDataPda, ixInitializeConfig, ixSetAdmin,
   USER_MARKET_START, ACCOUNT_DISC,
 } from "../src/chain/ix";
 import * as browser from "../src/chain/program";
@@ -27,6 +28,7 @@ const expected = JSON.parse(readFileSync(FIXTURE, "utf8")) as {
   data: Record<string, string>;
   accounts: Record<string, string[]>;
   pda: Record<string, string | number>;
+  gameStateSample: string;
 };
 
 let failures = 0;
@@ -65,7 +67,8 @@ const built: Record<string, { data: Uint8Array; keys: { isSigner: boolean; isWri
   create_market: ixCreateMarket(authority, GAME, 3, "Will the Crew win?"),
   delegate_game: ixDelegateGame(authority, GAME),
   delegate_market: ixDelegateMarket(authority, GAME, 3),
-  start_game: ixStartGame(authority, GAME),
+  lock_game: ixLockGame(authority, GAME, Buffer.from(HASH, "hex"), VRF_EPHEMERAL_QUEUE),
+  callback_pick_imposter: ixCallbackPickImposter(GAME, Buffer.from(HASH, "hex")),
   record_game_tick: ixRecordTick(authority, GAME, "KILL", "Red", "{}"),
   place_bet: placeBetIx(GAME, 3, true, 100_000_000n, bettor),
   finish_game: ixFinishGame(authority, GAME, "Red", "CREW", [true, false, true], HASH),
@@ -92,6 +95,23 @@ check("pda config", configPda().toBase58(), expected.pda.config);
 check("pda config (browser)", browser.configPda().toBase58(), expected.pda.config);
 check("pda programData", programDataPda().toBase58(), expected.pda.programData);
 check("USER_MARKET_START", USER_MARKET_START, expected.pda.userMarketStart);
+check("NO_IMPOSTER", NO_IMPOSTER, expected.pda.noImposter);
+check("pda vrf identity", vrfProgramIdentityPda().toBase58(), expected.pda.vrfIdentity);
+check("pda vrf callback identity", vrfCallbackIdentityPda().toBase58(), expected.pda.vrfCallbackIdentity);
+check("vrf program", VRF_PROGRAM_ID.toBase58(), expected.pda.vrfProgram);
+check("vrf base queue", VRF_DEFAULT_QUEUE.toBase58(), expected.pda.vrfDefaultQueue);
+check("vrf ephemeral queue", VRF_EPHEMERAL_QUEUE.toBase58(), expected.pda.vrfEphemeralQueue);
+// GameState decoder against an account the program itself serialised
+{
+  const g = decodeGameState(Buffer.from(expected.gameStateSample, "hex"));
+  check("GameState decode", {
+    gameId: String(g.gameId), status: g.status, colours: g.agentColours, imposter: g.imposterColour, winner: g.winner,
+    tick: String(g.tickCount), imposterIndex: g.imposterIndex, rnd: hex(g.vrfRandomness), hash: hex(g.gameHash),
+  }, {
+    gameId: String(GAME), status: "Locked", colours: ["Red", "Blue", "Lime"], imposter: "Blue", winner: "CREW",
+    tick: "42", imposterIndex: 1, rnd: "05".repeat(32), hash: HASH,
+  });
+}
 check("USER_MARKET_START (browser)", browser.USER_MARKET_START, expected.pda.userMarketStart);
 void (async () => {
   // the browser create_market builder must pass the same accounts as the tested one
@@ -99,6 +119,7 @@ void (async () => {
   check("accounts create_market (browser)", flags(browserMarket), expected.accounts.create_market);
   check("data create_market (browser)", hex(browserMarket.data), expected.data.create_market);
   const browserBuilt: Record<string, { data: Uint8Array; keys: { isSigner: boolean; isWritable: boolean }[] }> = {
+    place_bet: await browser.placeBetIx(BigInt(GAME), 3, true, 100_000_000n, bettor),
     create_agent_token: await browser.createAgentTokenIx("Red", "balanced", 1_000n, authority),
     create_prize_pool: await browser.createPrizePoolIx(BigInt(GAME), ones, authority),
     create_token_reward: await browser.createTokenRewardIx(BigInt(GAME), "Red", 100, authority),

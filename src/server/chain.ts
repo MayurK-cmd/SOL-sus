@@ -1,6 +1,7 @@
 // Server-side Solana writer: the web game's counterpart of the original Python integration.
 // Sequence (identical to SolanaGameIntegration):
-//   start : register_agent* -> create_game -> create_market* -> delegate_game/market -> start_game
+//   start : register_agent* -> create_game -> create_market* -> delegate_game/market   (bets open)
+//   lock  : lock_game (ER) -> MagicBlock VRF callback picks the Imposter               (bets closed)
 //   tick  : record_game_tick (ER)
 //   end   : finish_game (ER) -> commit_and_undelegate_game (ER) -> wait base layer -> resolve_market_base*
 //
@@ -12,7 +13,10 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
-import { ixCreateGame, ixCreateMarket, ixRegisterAgent } from "~/chain/ix";
+import { randomBytes } from "node:crypto";
+import {
+  NO_IMPOSTER, VRF_DEFAULT_QUEUE, VRF_EPHEMERAL_QUEUE, decodeGameState, ixCreateGame, ixCreateMarket, ixLockGame, ixRegisterAgent,
+} from "~/chain/ix";
 
 const PROGRAM_ID = new PublicKey(process.env.NEXT_PUBLIC_SOLSUS_PROGRAM_ID ?? "697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB");
 const BASE_RPC = process.env.SOLANA_RPC_URL ?? process.env.NEXT_PUBLIC_SOLANA_RPC_URL ?? "https://rpc.magicblock.app/devnet";
@@ -174,12 +178,49 @@ export async function startOnChain(colours: string[], gameHashHex: string) {
     log.push(`delegation failed (continuing on base layer): ${e instanceof Error ? e.message : e}`);
   }
   const er = new Connection(erUrl, "confirmed");
-  // Once the game PDA is delegated it belongs to the delegation program on the base layer, so
-  // start_game has to be sent to the layer that actually owns it.
-  await send(delegated ? er : conn, ix([meta(gamePda(id), false, true), meta(k.publicKey, true, false)], Buffer.concat([disc("start_game"), u64(id)])));
-  log.push(`game ${id} running on ${delegated ? "ER" : "base layer"}`);
+  // The game stays Created, which is the only status place_bet accepts: bets are open until lockOnChain.
+  log.push(`game ${id} open for bets on ${delegated ? "ER" : "base layer"}`);
   games.set(id, { id, conn, er, erUrl, delegated, markets, colours });
   return { gameId: id, markets, erUrl, delegated, log };
+}
+
+/**
+ * Close betting and have MagicBlock VRF pick the Imposter, then wait for the VRF callback and
+ * return the picked colour. lock_game goes to the layer that owns the game (the rollup once
+ * delegated, with its fee-exempt queue), so no bet can land after it. If no callback arrives in
+ * time the request is sent again; lock_game allows that while the game is Locked, and only the
+ * first callback counts.
+ */
+export async function lockOnChain(gameId: number, opts: { timeoutMs?: number; retries?: number } = {}): Promise<string> {
+  const g = games.get(gameId);
+  if (!g) throw new Error("unknown game");
+  const k = keypair();
+  const layer = g.delegated ? g.er : g.conn;
+  const queue = g.delegated ? VRF_EPHEMERAL_QUEUE : VRF_DEFAULT_QUEUE;
+  const timeoutMs = opts.timeoutMs ?? 30_000;
+  const retries = opts.retries ?? 2;
+  const picked = async (): Promise<string | null> => {
+    const info = await layer.getAccountInfo(gamePda(gameId), "confirmed");
+    if (!info) return null;
+    const gs = decodeGameState(info.data);
+    if (gs.status !== "Running" || gs.imposterIndex === NO_IMPOSTER) return null;
+    const imposter = gs.agentColours[gs.imposterIndex];
+    if (!imposter) throw new Error(`VRF imposter index ${gs.imposterIndex} out of range`);
+    return imposter;
+  };
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    // a late callback may have landed since the last poll; re-requesting would then fail (game Running)
+    const already = attempt > 0 ? await picked() : null;
+    if (already) return already;
+    await send(layer, ixLockGame(k.publicKey, gameId, randomBytes(32), queue));
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 500));
+      const p = await picked();
+      if (p) return p;
+    }
+  }
+  throw new Error(`no VRF callback after ${retries + 1} requests`);
 }
 
 export async function tickOnChain(gameId: number, type: string, agent: string, data: unknown) {

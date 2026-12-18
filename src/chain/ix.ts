@@ -21,6 +21,18 @@ export const MAGIC_PROGRAM = new PublicKey("Magic1111111111111111111111111111111
 export const MAGIC_CONTEXT = new PublicKey("MagicContext1111111111111111111111111111111");
 export const BPF_UPGRADEABLE_LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
 
+// MagicBlock VRF (ephemeral-vrf-sdk 0.4.1 consts)
+export const VRF_PROGRAM_ID = new PublicKey("Vrf1RNUjXmQGjmQrQLvJHs9SNkvDJEsRVFPkfSQUwGz");
+/** Base-layer oracle queue (devnet and mainnet). Requests here cost 0.0005 SOL. */
+export const VRF_DEFAULT_QUEUE = new PublicKey("Cuj97ggrhhidhbu39TijNVqE74xvKJ69gDervRUXAxGh");
+/** Oracle queue delegated to the ephemeral rollup; use it for requests sent to the rollup (fee-exempt). */
+export const VRF_EPHEMERAL_QUEUE = new PublicKey("5hBR571xnXppuCPveTrctfTU7tJLSN94nq7kv7FRK5Tc");
+export const SLOT_HASHES = new PublicKey("SysvarS1otHashes111111111111111111111111111");
+/** GameState.imposter_index before VRF has picked the Imposter; mirrors NO_IMPOSTER in lib.rs. */
+export const NO_IMPOSTER = 255;
+export const GAME_STATUS = ["Created", "Running", "Finished", "Locked"] as const;
+export type GameStatus = (typeof GAME_STATUS)[number];
+
 /** Market indices below this are reserved for the server (admin); mirrors USER_MARKET_START in lib.rs. */
 export const USER_MARKET_START = 128;
 
@@ -34,7 +46,8 @@ export const DISC = {
   update_agent: "5502b209778b66a4",
   create_game: "7c454b42b8dc48ce",
   delegate_game: "74b7466b70df7ad2",
-  start_game: "f92ffcacb8a2f50e",
+  lock_game: "2d0edc43fb7621a8",
+  callback_pick_imposter: "24a7a18078fc5c6c",
   record_game_tick: "d7d39becd57393eb",
   create_market: "67e261ebc8bcfbfe",
   delegate_market: "df7d6e9463b08f48",
@@ -120,6 +133,10 @@ export const betPda = (market: PublicKey, bettor: PublicKey) => pda([Buffer.from
 export const configPda = () => pda([Buffer.from("config")]);
 /** The upgradeable loader's ProgramData account for this program (holds the upgrade authority). */
 export const programDataPda = () => pda([PROGRAM_ID.toBytes()], BPF_UPGRADEABLE_LOADER);
+/** This program's VRF requester identity (signs the request; injected by #[vrf]). */
+export const vrfProgramIdentityPda = () => pda([Buffer.from("identity")]);
+/** Scoped identity the VRF program signs callbacks with (checked by #[vrf_callback]). */
+export const vrfCallbackIdentityPda = () => pda([Buffer.from("identity"), PROGRAM_ID.toBytes()], VRF_PROGRAM_ID);
 
 const meta = (pubkey: PublicKey, isSigner: boolean, isWritable: boolean) => ({ pubkey, isSigner, isWritable });
 const ix = (keys: ReturnType<typeof meta>[], data: Buffer) => new TransactionInstruction({ programId: PROGRAM_ID, keys, data });
@@ -177,8 +194,26 @@ export const ixDelegateGame = (payer: PublicKey, gameId: number | bigint) =>
 export const ixDelegateMarket = (payer: PublicKey, gameId: number | bigint, index: number) =>
   ix(delegateKeys(marketPda(gameId, index), payer), data("delegate_market", u64le(gameId), u8(index)));
 
-export const ixStartGame = (resolver: PublicKey, gameId: number | bigint) =>
-  ix([meta(gamePda(gameId), false, true), meta(resolver, true, false)], data("start_game", u64le(gameId)));
+/**
+ * Close betting and request the VRF Imposter pick. `oracleQueue` must match the layer the transaction
+ * is sent to: VRF_EPHEMERAL_QUEUE on the rollup, VRF_DEFAULT_QUEUE on the base layer.
+ */
+export const ixLockGame = (resolver: PublicKey, gameId: number | bigint, callerSeed: Uint8Array, oracleQueue: PublicKey) => {
+  if (callerSeed.length !== 32) throw new Error("callerSeed must be 32 bytes");
+  return ix([
+    meta(resolver, true, true),
+    meta(gamePda(gameId), false, true),
+    meta(oracleQueue, false, true),
+    meta(vrfProgramIdentityPda(), false, false),
+    meta(VRF_PROGRAM_ID, false, false),
+    meta(SLOT_HASHES, false, false),
+    meta(SystemProgram.programId, false, false),
+  ], data("lock_game", u64le(gameId), callerSeed));
+};
+
+/** Built by the VRF oracle, never by us; here so the encoding test can check the layout. */
+export const ixCallbackPickImposter = (gameId: number | bigint, randomness: Uint8Array) =>
+  ix([meta(vrfCallbackIdentityPda(), true, false), meta(gamePda(gameId), false, true)], data("callback_pick_imposter", randomness));
 
 export const ixRecordTick = (authority: PublicKey, gameId: number | bigint, type: string, agent: string, json: string) =>
   ix([meta(gamePda(gameId), false, true), meta(authority, true, false)],
@@ -216,6 +251,7 @@ export const placeBetIx = (gameId: bigint | number, marketIndex: number, yes: bo
     meta(betPda(market, bettor), false, true),
     meta(bettor, true, true),
     meta(SystemProgram.programId, false, false),
+    meta(gamePda(gameId), false, false),
   ], data("place_bet", u64le(gameId), u8(marketIndex), bool(yes), u64le(lamports)));
 };
 
@@ -255,6 +291,8 @@ class Reader {
     return s;
   }
   pk() { this.need(32); const p = new PublicKey(this.b.slice(this.o, this.o + 32)); this.o += 32; return p; }
+  bytes(n: number) { this.need(n); const b = this.b.slice(this.o, this.o + n); this.o += n; return b; }
+  u32() { this.need(4); const v = (this.b[this.o] | (this.b[this.o + 1] << 8) | (this.b[this.o + 2] << 16)) + this.b[this.o + 3] * 2 ** 24; this.o += 4; return v; }
 }
 
 export interface MarketState {
@@ -280,6 +318,34 @@ export function decodeMarket(data: Uint8Array): MarketState {
 export function decodeBet(data: Uint8Array): BetRecord {
   const r = new Reader(data.slice(8));
   return { bettor: r.pk(), yesAmount: r.u64(), noAmount: r.u64(), claimed: r.bool() };
+}
+
+export interface GameStateView {
+  gameId: bigint;
+  gameHash: Uint8Array;
+  status: GameStatus;
+  resolver: PublicKey;
+  agentColours: string[];
+  imposterColour: string;
+  winner: string;
+  tickCount: bigint;
+  /** Index into agentColours picked by VRF, or NO_IMPOSTER. */
+  imposterIndex: number;
+  vrfRandomness: Uint8Array;
+}
+export function decodeGameState(data: Uint8Array): GameStateView {
+  const r = new Reader(data.slice(8));
+  const gameId = r.u64();
+  const gameHash = r.bytes(32);
+  const status = GAME_STATUS[r.u8()] ?? ("Created" as GameStatus);
+  const resolver = r.pk();
+  const n = r.u32();
+  const agentColours = Array.from({ length: n }, () => r.str());
+  const imposterColour = r.str();
+  const winner = r.str();
+  const tickCount = r.u64();
+  r.u8(); // bump
+  return { gameId, gameHash, status, resolver, agentColours, imposterColour, winner, tickCount, imposterIndex: r.u8(), vrfRandomness: r.bytes(32) };
 }
 
 export const fmtSol = (lamports: bigint) => {

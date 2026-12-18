@@ -75,11 +75,17 @@ state while a recorded game is running.
 
 **Spectator matches run on the server** (`src/server/match.ts`), not in a viewer's browser. The server picks
 the seed, steps the deterministic sim at 60 Hz and streams snapshots to every viewer of `/watch` over
-`/api/match/stream`, so everyone sees the same match and no browser can report a result. While the pre-game
-betting window is open the stream hides who the Imposter is. Each match publishes `sha256("solsus-seed:<seed>")`
-up front (and `create_game` stores it on chain); the seed is revealed when the match ends, and re-running
-`new Sim(map, { seed })` reproduces the winner and the replay hash (`/api/match/replay`,
-`scripts/match-server-test.ts`). The server writes recorded matches to Solana itself; there is no HTTP endpoint
+`/api/match/stream`, so everyone sees the same match and no browser can report a result.
+
+**Nobody knows the Imposter while bets are open, not even the server.** When the pre-game countdown ends the
+server sends `lock_game`: from then on `place_bet` fails with `BettingClosed`, and the same instruction asks
+**MagicBlock VRF** for randomness. The VRF callback (`callback_pick_imposter`, authenticated by
+`#[vrf_callback]`) picks the Imposter on chain and stores it in `GameState`; the match only starts once it has
+landed, and `finish_game` rejects any other Imposter. Each match also publishes `sha256("solsus-seed:<seed>")`
+up front (`create_game` stores it); the seed is revealed when the match ends, and re-running
+`new Sim(map, { seed, imposter })` with the on-chain Imposter reproduces the winner and the replay hash
+(`/api/match/replay`, `scripts/match-server-test.ts`). Without `CHAIN_WRITER` the Imposter is a local random
+draw at the same moment. The server writes recorded matches to Solana itself; there is no HTTP endpoint
 for writing a match on chain. A match starts when someone opens `/watch`; the next one starts after
 `MATCH_INTERMISSION_MS` while anyone is still watching (or always, with `MATCH_ALWAYS_ON=1`).
 
@@ -89,10 +95,13 @@ Recorded-match lifecycle (server writer in `src/server/chain.ts`, enabled with `
    imposter/survive questions).
 2. `delegate_game` / `delegate_market` move `GameState` and `MarketState` onto a MagicBlock ephemeral rollup
    (program uses `#[ephemeral]`/`#[delegate]`; the writer finds the rollup via the MagicBlock router).
-3. On the rollup: `record_game_tick` logs the events that matter (kills, meetings, votes, ejections), bets land,
-   and `finish_game` closes the match.
-4. `commit_and_undelegate_game` settles state back to Solana base layer; `resolve_market_base` resolves markets.
-5. `claim_reward` pays winners pro rata: `your bet x total pool / winning pool`.
+   Bets land while the game is `Created` (the pre-game countdown).
+3. On the rollup: `lock_game` closes betting (`Locked`) and requests VRF from the rollup's fee-exempt oracle
+   queue; `callback_pick_imposter` sets the Imposter and moves the game to `Running`.
+4. On the rollup: `record_game_tick` logs the events that matter (kills, meetings, votes, ejections), and
+   `finish_game` closes the match.
+5. `commit_and_undelegate_game` settles state back to Solana base layer; `resolve_market_base` resolves markets.
+6. `claim_reward` pays winners pro rata: `your bet x total pool / winning pool`.
 
 After a spectator match, **Replay** shows the revealed seed and the full event log with its SHA-256 hash. That
 hash is what `finish_game` writes into `GameState.game_hash`, so the value on chain is one you can recompute from
