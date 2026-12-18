@@ -78,7 +78,8 @@ export const ACCOUNT_DISC = {
   MarketState: "007d7bd75f60a4c2",
   Ticket: "29e418a54e5aebc8",
   Config: "9b0caae01efacc82",
-  SessionTokenV2: "b20355fe0d748029",
+  // sha256("account:SessionTokenV2")[..8]: a public Anchor discriminator, not a credential
+  SessionTokenV2: "b20355fe0d748029", // ggignore
 } as const;
 
 /** gpl_session (MagicBlock session keys) instructions, same Anchor recipe. */
