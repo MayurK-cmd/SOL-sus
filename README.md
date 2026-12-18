@@ -73,26 +73,46 @@ browser and in headless tests). **Solana is the record, money and settlement lay
 `contracts/solsus-solana`), and **MagicBlock Ephemeral Rollups are the live execution layer** for match and market
 state while a recorded game is running.
 
+**Spectator matches run on the server** (`src/server/match.ts`), not in a viewer's browser. The server picks
+the seed, steps the deterministic sim at 60 Hz and streams snapshots to every viewer of `/watch` over
+`/api/match/stream`, so everyone sees the same match and no browser can report a result.
+
+**Nobody knows the Imposter while bets are open, not even the server.** When the pre-game countdown ends the
+server sends `lock_game`: from then on `place_bet` fails with `BettingClosed`, and the same instruction asks
+**MagicBlock VRF** for randomness. The VRF callback (`callback_pick_imposter`, authenticated by
+`#[vrf_callback]`) picks the Imposter on chain and stores it in `GameState`; the match only starts once it has
+landed, and `finish_game` rejects any other Imposter. Each match also publishes `sha256("solsus-seed:<seed>")`
+up front (`create_game` stores it); the seed is revealed when the match ends, and re-running
+`new Sim(map, { seed, imposter })` with the on-chain Imposter reproduces the winner and the replay hash
+(`/api/match/replay`, `scripts/match-server-test.ts`). Without `CHAIN_WRITER` the Imposter is a local random
+draw at the same moment. The server writes recorded matches to Solana itself; there is no HTTP endpoint
+for writing a match on chain. A match starts when someone opens `/watch`; the next one starts after
+`MATCH_INTERMISSION_MS` while anyone is still watching (or always, with `MATCH_ALWAYS_ON=1`).
+
 Recorded-match lifecycle (server writer in `src/server/chain.ts`, enabled with `CHAIN_WRITER=1`):
 
 1. On the base layer: `register_agent`, `create_game`, `create_market` (auto markets: crew-wins plus per-colour
    imposter/survive questions).
 2. `delegate_game` / `delegate_market` move `GameState` and `MarketState` onto a MagicBlock ephemeral rollup
    (program uses `#[ephemeral]`/`#[delegate]`; the writer finds the rollup via the MagicBlock router).
-3. On the rollup: `record_game_tick` logs the events that matter (kills, meetings, votes, ejections), bets land,
-   and `finish_game` closes the match.
-4. `commit_and_undelegate_game` settles state back to Solana base layer; `resolve_market_base` resolves markets.
-5. `claim_reward` pays winners pro rata: `your bet x total pool / winning pool`.
+   Bets land while the game is `Created` (the pre-game countdown).
+3. On the rollup: `lock_game` closes betting (`Locked`) and requests VRF from the rollup's fee-exempt oracle
+   queue; `callback_pick_imposter` sets the Imposter and moves the game to `Running`.
+4. On the rollup: `record_game_tick` logs the events that matter (kills, meetings, votes, ejections), and
+   `finish_game` closes the match.
+5. `commit_and_undelegate_game` settles state back to Solana base layer; `resolve_market_base` resolves markets.
+6. `claim_reward` pays winners pro rata: `your bet x total pool / winning pool`.
 
-After any match, **Download replay** saves the full event log and shows its SHA-256 hash — the same hash stored
-on chain in `GameState` at creation, so recordings are tamper-evident. Tick the toolbar checkbox
-**Record on Solana (next match)** to make the game write its own match on chain. This spends SOL from the
-configured devnet keypair, so it is off unless you enable it (see below).
+After a spectator match, **Replay** shows the revealed seed and the full event log with its SHA-256 hash. That
+hash is what `finish_game` writes into `GameState.game_hash`, so the value on chain is one you can recompute from
+the seed or the log. Recording on chain spends SOL from the configured devnet keypair, so it is off unless the
+server sets `CHAIN_WRITER=1` (see below). Single-player matches (`/watch?mode=play`) run locally and are never
+recorded.
 
 ## Betting, agent tokens and prize pools (on Solana)
 
 - **Markets** are YES/NO questions tied to a game. Auto-generated match markets appear in `/bet` automatically;
-  anyone can also create their own (`create_market` from any wallet) and, while the market is empty and
+  anyone can also create their own (`create_market` from any wallet, at market index 128–255; lower indices are reserved for the server's markets) and, while the market is empty and
   unresolved, edit its question (`update_market`) or delete it (`delete_market`, rent refunded). Bets custody
   real lamports in the market PDA.
 - **Agent tokens** (`/trade`): one SPL token per agent colour with 1,000,000 supply held in a program vault.
@@ -129,7 +149,7 @@ Copy `.env.example` to `.env.local` to configure the optional pieces:
 | LLM agents | `LLM_MODE`, `LLM_PROVIDER` (`openai` / `anthropic` / `ollama`), `LLM_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_URL` |
 | Online rooms | `NEXT_PUBLIC_MP_URL` (defaults to `ws://<host>:3001`) |
 | Solana | `NEXT_PUBLIC_SOLANA_RPC_URL`, `NEXT_PUBLIC_SOLSUS_PROGRAM_ID` |
-| Record matches on chain | `CHAIN_WRITER=1`, `SOLANA_KEYPAIR_PATH`, `CHAIN_API_KEY`, `MAGICBLOCK_ROUTER_URL` |
+| Record matches on chain | `CHAIN_WRITER=1`, `SOLANA_KEYPAIR_PATH` (the Config admin), `MAGICBLOCK_ROUTER_URL` |
 | Agent tokens | Solana program above (`NEXT_PUBLIC_SOLSUS_PROGRAM_ID`, `SOLANA_RPC_URL`); optional `TRADING_API_KEY` for the game-state push endpoint |
 
 ## Deploy the program
@@ -142,16 +162,39 @@ anchor build
 anchor deploy   # deploys to the cluster in Anchor.toml (MagicBlock devnet RPC)
 ```
 
+If `anchor build` fails on a dependency that needs the 2024 edition, the toolchain is the cause, not the
+program: agave 2.3.x ships platform-tools v1.48 (rust 1.84), which cannot parse `edition2024` crates in this
+lockfile. Build with a newer platform-tools instead:
+
+```bash
+cargo-build-sbf --tools-version v1.58 --manifest-path programs/solsus-solana/Cargo.toml
+solana program deploy --program-id target/deploy/solsus_solana-keypair.json \
+  --url https://rpc.magicblock.app/devnet target/deploy/solsus_solana.so
+```
+
 Currently deployed program id: `697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB` (kept in sync across
 `declare_id!` in `lib.rs`, `Anchor.toml`, and the `NEXT_PUBLIC_SOLSUS_PROGRAM_ID` default). `anchor build`
 syncs ids between the keypair in `target/deploy/` (gitignored — never commit it) and `Anchor.toml`/`lib.rs`;
 rebuild once after a sync. The program crate enables Anchor's `idl-build` feature so `anchor build` also emits
 `target/idl/solsus_solana.json`. More in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
+Then name the admin key, once per deployment. Only the admin can register agents, create games,
+agent tokens, prize pools and the server's markets (indices below 128); users create their own
+markets at 128 and above. Sign with the upgrade authority (the deploy wallet) and pass the server
+writer's public key, i.e. the key in `SOLANA_KEYPAIR_PATH`:
+
+```bash
+npx tsx scripts/init-config.ts <SERVER_WRITER_PUBKEY>
+```
+
+Until this runs, every admin-only instruction fails with `NotAdmin`. Running it again with a different
+key, signed by the current admin, hands the role over (`set_admin`).
+
 ## Testing
 
 ```bash
 npm test             # headless simulation tests (spectator/solo matches, sabotage, vents, multiplayer rules)
+npx tsx scripts/chain-encoding-test.ts   # client instruction encoding vs the program's own encoding (needs cargo, see below)
 npm run typecheck    # tsc --noEmit
 npm run test:e2e     # end-to-end on-chain test against the deployed program
 ```

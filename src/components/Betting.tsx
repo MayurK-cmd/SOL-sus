@@ -1,10 +1,10 @@
 "use client";
 
-import { PublicKey } from "@solana/web3.js";
+import { Connection, PublicKey } from "@solana/web3.js";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  BetRecord, LAMPORTS_PER_SOL, MarketState, PROGRAM_ID, accountDisc, betPda, claimIx, createMarketIx, decodeBet, decodeMarket, deleteMarketIx, fmtSol, placeBetIx, updateMarketIx,
+  BetRecord, LAMPORTS_PER_SOL, MarketState, PROGRAM_ID, accountDisc, betPda, claimIx, createMarketIx, decodeBet, decodeMarket, deleteMarketIx, fmtSol, placeBetIx, updateMarketIx, USER_MARKET_START,
 } from "~/chain/program";
 import { useWallet } from "~/hooks/useWallet";
 
@@ -14,8 +14,20 @@ type Toast = { id: number; msg: string; type: "info" | "success" | "error" };
 
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 
+/** The connection that owns a market right now: its rollup while delegated, else the base layer. */
+async function marketLayer(market: PublicKey): Promise<Connection | undefined> {
+  try {
+    const r = await fetch(`/api/chain/er?account=${market.toBase58()}&route=1`);
+    if (!r.ok) return undefined;
+    const j = (await r.json()) as { erUrl?: string | null };
+    return j.erUrl ? new Connection(j.erUrl, "confirmed") : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export default function Betting() {
-  const { connection, publicKey, activeWalletName, connect, disconnect, sendTx, error } = useWallet();
+  const { connection, publicKey, activeWalletName, connect, disconnect, sendTx, sendTxOn, error } = useWallet();
   const [markets, setMarkets] = useState<Market[] | null>(null);
   const [balance, setBalance] = useState<number | null>(null);
   const [status, setStatus] = useState<{ text: string; color: "" | "green" | "red" | "pulse" }>({ text: "Connect a wallet to load live markets", color: "" });
@@ -45,11 +57,12 @@ export default function Betting() {
     setStatus({ text: "Loading on-chain markets...", color: "pulse" });
     try {
       const disc = hex(await accountDisc("MarketState"));
-      const all = await connection.getProgramAccounts(PROGRAM_ID);
-      const found = all.filter(({ account }) => account.data.length >= 8 && hex(account.data.slice(0, 8)) === disc);
       const live: Market[] = [];
-      for (const { pubkey, account } of found) {
-        const m = decodeMarket(account.data);
+      const seen = new Set<string>();
+      let layer = "base layer";
+
+      const decorate = async (pubkey: PublicKey, data: Uint8Array): Promise<Market> => {
+        const m = decodeMarket(data);
         let rec: BetRecord | null = null;
         if (publicKey) {
           try {
@@ -57,13 +70,45 @@ export default function Betting() {
             if (info) rec = decodeBet(info.data);
           } catch {}
         }
-        live.push({ ...m, pubkey, userYes: rec?.yesAmount ?? 0n, userNo: rec?.noAmount ?? 0n, claimed: rec?.claimed ?? false });
+        return { ...m, pubkey, userYes: rec?.yesAmount ?? 0n, userNo: rec?.noAmount ?? 0n, claimed: rec?.claimed ?? false };
+      };
+
+      // The match this server is writing lives on the rollup while it runs, and getProgramAccounts
+      // on the base layer cannot see delegated accounts, so ask the server for those first.
+      try {
+        const r = await fetch("/api/chain/markets", { cache: "no-store" });
+        if (r.ok) {
+          const { game } = (await r.json()) as { game: { erUrl: string; delegated: boolean; markets: { pubkey: string }[] } | null };
+          if (game?.markets?.length) {
+            const erConn = new Connection(game.erUrl, "confirmed");
+            for (const mk of game.markets) {
+              try {
+                const info = await erConn.getAccountInfo(new PublicKey(mk.pubkey));
+                if (!info) continue;
+                live.push(await decorate(new PublicKey(mk.pubkey), info.data));
+                seen.add(mk.pubkey);
+              } catch {}
+            }
+            if (seen.size) layer = game.delegated ? "ephemeral rollup" : "base layer";
+          }
+        }
+      } catch {
+        /* server route unavailable: the base-layer scan below still works */
       }
+
+      // Settled markets are committed back to the base layer, which is also where claims pay out.
+      const all = await connection.getProgramAccounts(PROGRAM_ID);
+      for (const { pubkey, account } of all) {
+        if (seen.has(pubkey.toBase58())) continue;
+        if (account.data.length < 8 || hex(account.data.slice(0, 8)) !== disc) continue;
+        live.push(await decorate(pubkey, account.data));
+      }
+
       live.sort((a, b) => Number(b.gameId - a.gameId) || a.marketIndex - b.marketIndex);
       setMarkets(live);
       setStatus(
         live.length
-          ? { text: `${live.length} live markets · last updated ${new Date().toLocaleTimeString()}`, color: "green" }
+          ? { text: `${live.length} live markets · ${layer} · last updated ${new Date().toLocaleTimeString()}`, color: "green" }
           : { text: "No markets on-chain yet — start a game or create the first market below", color: "red" },
       );
     } catch (e) {
@@ -87,11 +132,12 @@ export default function Betting() {
   const key = (m: Market) => `${m.gameId}-${m.marketIndex}`;
 
   // Suggested next (gameId, index) from loaded markets: latest game, then
-  // one past its highest market index. Users can override both fields.
+  // one past its highest user market index. Indices below USER_MARKET_START
+  // are reserved for the server's markets. Users can override both fields.
   const suggestedGameId = markets?.length ? markets.reduce((mx, m) => (m.gameId > mx ? m.gameId : mx), 0n) : null;
   const suggestedIndex = markets?.length && suggestedGameId !== null
-    ? markets.filter((m) => m.gameId === suggestedGameId).reduce((mx, m) => Math.max(mx, m.marketIndex), -1) + 1
-    : 0;
+    ? Math.min(255, markets.filter((m) => m.gameId === suggestedGameId).reduce((mx, m) => Math.max(mx, m.marketIndex), USER_MARKET_START - 1) + 1)
+    : USER_MARKET_START;
 
   const createMarket = async () => {
     if (!publicKey) return toast("Connect a wallet first", "error");
@@ -100,7 +146,8 @@ export default function Betting() {
     if ([...q].length > 128) return toast("Question too long (max 128 chars)", "error");
     const gidRaw = newGameId.trim() ? BigInt(newGameId.trim()) : (suggestedGameId ?? BigInt(Math.floor(Date.now() / 1000)));
     const idxRaw = newIndex.trim() !== "" ? Number(newIndex.trim()) : suggestedIndex;
-    if (!Number.isInteger(idxRaw) || idxRaw < 0 || idxRaw > 255) return toast("Market index must be 0–255", "error");
+    if (!Number.isInteger(idxRaw) || idxRaw < USER_MARKET_START || idxRaw > 255)
+      return toast(`Market index must be ${USER_MARKET_START}–255 (lower indices are reserved for the game's own markets)`, "error");
     setBusy("create-market");
     try {
       toast("Creating market...");
@@ -154,11 +201,14 @@ export default function Betting() {
     setBusy(key(m));
     try {
       toast("Sending transaction...");
-      const sig = await sendTx(await placeBetIx(m.gameId, m.marketIndex, yes, BigInt(Math.round(sol * LAMPORTS_PER_SOL)), publicKey));
+      const sig = await sendTxOn((await marketLayer(m.pubkey)) ?? connection, await placeBetIx(m.gameId, m.marketIndex, yes, BigInt(Math.round(sol * LAMPORTS_PER_SOL)), publicKey));
       toast(`${yes ? "YES" : "NO"} bet confirmed: ${sig.slice(0, 16)}...`, "success");
       setTimeout(fetchMarkets, 2000);
     } catch (e) {
-      toast("Bet failed: " + (e instanceof Error ? e.message : String(e)), "error");
+      const msg = e instanceof Error ? e.message : String(e);
+      // SolSusError::BettingClosed = 6021 (0x1785): lock_game has run for this game
+      if (/BettingClosed|0x1785|6021/.test(msg)) toast("Betting is closed for this match: the Imposter is being picked or the match has started.", "error");
+      else toast("Bet failed: " + msg, "error");
     } finally {
       setBusy(null);
     }
@@ -169,7 +219,7 @@ export default function Betting() {
     setBusy(key(m));
     try {
       toast("Claiming reward...");
-      const sig = await sendTx(await claimIx(m.gameId, m.marketIndex, publicKey));
+      const sig = await sendTxOn((await marketLayer(m.pubkey)) ?? connection, await claimIx(m.gameId, m.marketIndex, publicKey));
       toast(`Reward claimed: ${sig.slice(0, 16)}...`, "success");
       setTimeout(fetchMarkets, 2000);
     } catch (e) {
@@ -263,7 +313,7 @@ export default function Betting() {
           <input
             className="bet-input"
             type="number"
-            min="0"
+            min={USER_MARKET_START}
             max="255"
             placeholder={`Index (next free: ${suggestedIndex})`}
             value={newIndex}
