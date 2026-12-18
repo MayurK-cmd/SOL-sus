@@ -31,6 +31,18 @@ export function u64le(v: bigint | number): Uint8Array {
 export function marketPda(gameId: bigint | number, marketIndex: number): PublicKey {
   return PublicKey.findProgramAddressSync([enc.encode("market"), u64le(gameId), Uint8Array.of(marketIndex)], PROGRAM_ID)[0];
 }
+/** Admin config PDA; must be passed to create_market, create_agent_token and create_prize_pool. */
+export function configPda(): PublicKey {
+  return PublicKey.findProgramAddressSync([enc.encode("config")], PROGRAM_ID)[0];
+}
+/** Admin key from the Config account, or null if the config has not been initialised. */
+export async function fetchConfigAdmin(connection: { getAccountInfo(k: PublicKey): Promise<{ data: Uint8Array } | null> }): Promise<PublicKey | null> {
+  const info = await connection.getAccountInfo(configPda());
+  if (!info || info.data.length < 8 + 32) return null;
+  return new PublicKey(info.data.slice(8, 40));
+}
+/** Market indices below this are reserved for the server; users create markets at this index or above. */
+export const USER_MARKET_START = 128;
 export function betPda(market: PublicKey, bettor: PublicKey): PublicKey {
   return PublicKey.findProgramAddressSync([enc.encode("bet"), market.toBytes(), bettor.toBytes()], PROGRAM_ID)[0];
 }
@@ -220,6 +232,7 @@ export async function createMarketIx(gameId: bigint, marketIndex: number, questi
       meta(market, false, true),
       meta(creator, true, true),
       meta(SystemProgram.programId, false, false),
+      meta(configPda(), false, false),
     ],
     data: await ixData("create_market", u64le(gameId), u8arr(marketIndex), borshStr(question)),
   });
@@ -255,6 +268,7 @@ export async function createAgentTokenIx(colour: string, personality: string, pr
       meta(TOKEN_PROGRAM_ID, false, false),
       meta(ASSOCIATED_TOKEN_PROGRAM_ID, false, false),
       meta(SystemProgram.programId, false, false),
+      meta(configPda(), false, false),
     ],
     data: await ixData("create_agent_token", borshStr(colour), borshStr(personality), u64le(priceLamports)),
   });
@@ -327,7 +341,7 @@ export async function sellAgentTokensIx(colour: string, tokenAmount: bigint, sel
 export async function createPrizePoolIx(gameId: bigint, platformWallet: PublicKey, authority: PublicKey) {
   return new TransactionInstruction({
     programId: PROGRAM_ID,
-    keys: [meta(prizePoolPda(gameId), false, true), meta(authority, true, true), meta(SystemProgram.programId, false, false)],
+    keys: [meta(prizePoolPda(gameId), false, true), meta(authority, true, true), meta(SystemProgram.programId, false, false), meta(configPda(), false, false)],
     data: await ixData("create_prize_pool", u64le(gameId), platformWallet.toBytes()),
   });
 }
