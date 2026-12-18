@@ -65,5 +65,15 @@ jobs:
       - name: Install cargo-audit
         if: steps.cache.outputs.cache-hit != 'true'
         run: cargo install cargo-audit --locked --version "^0.23"
+      # Ignored, with the reason; anything else fails the job. Revisit when the blocking crates move:
+      #   RUSTSEC-2026-0620 curve25519-dalek 4.x (AVX-512 backend bug): pulled in by Solana's own crates,
+      #     5.x is not compatible yet; the SBF target has no AVX-512, so the on-chain program never uses
+      #     that backend.
+      #   RUSTSEC-2026-0235 rkyv 0.7 (archive validation): pulled in by MagicBlock's
+      #     magicblock-delegation-program-api; needs a MagicBlock SDK release. The program never
+      #     deserializes rkyv archives from untrusted input.
       - name: cargo audit
-        run: cargo audit
+        run: |
+          cargo audit \
+            --ignore RUSTSEC-2026-0620 \
+            --ignore RUSTSEC-2026-0235
