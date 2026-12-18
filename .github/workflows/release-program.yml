@@ -1,0 +1,72 @@
+name: Release program
+
+# Tag `program-vX.Y.Z` to publish a GitHub release with the built program, its SHA-256 and the
+# toolchain it was built with, so anyone can compare a deployment against a reviewed build
+# (`solana program dump <id> out.so && sha256sum out.so`).
+on:
+  push:
+    tags: ["program-v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing program-v* tag to (re)build and publish
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  AGAVE_VERSION: "4.4.1"
+
+jobs:
+  release:
+    name: Build and publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # create the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: contracts/solsus-solana -> target
+
+      - name: Build program
+        id: build
+        uses: ./.github/actions/build-program
+        with:
+          agave-version: ${{ env.AGAVE_VERSION }}
+
+      - name: Prepare release files
+        env:
+          SO: ${{ steps.build.outputs.so-path }}
+          SUM: ${{ steps.build.outputs.sha256 }}
+          ID: ${{ steps.build.outputs.declared-id }}
+        run: |
+          mkdir dist
+          cp "$SO" dist/solsus_solana.so
+          echo "$SUM  solsus_solana.so" > dist/solsus_solana.so.sha256
+          cat > dist/NOTES.md <<EOF
+          Program id (declare_id!): \`$ID\`
+          SHA-256: \`$SUM\`
+          Built with: \`$(solana --version)\`, SBPF v3.
+
+          Verify a deployment:
+          \`\`\`
+          solana program dump $ID deployed.so -u devnet
+          sha256sum deployed.so
+          \`\`\`
+          EOF
+
+      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          body_path: dist/NOTES.md
+          files: |
+            dist/solsus_solana.so
+            dist/solsus_solana.so.sha256
+          fail_on_unmatched_files: true
