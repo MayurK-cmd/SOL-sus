@@ -51,12 +51,12 @@ export class ChainRecorder {
     });
   }
 
-  end(winner: "CREW" | "IMPOSTER", imposter: Colour, alive: Colour[]) {
+  end(winner: "CREW" | "IMPOSTER", imposter: Colour, alive: Colour[], replayHash: string) {
     this.enqueue("end", async () => {
       if (this.gameId == null) return;
       this.onStatus("chain: settling markets (finish → commit → resolve)…");
-      const j = await this.post("end", { gameId: this.gameId, winner, imposter, alive });
-      this.onStatus(`chain: game ${this.gameId} settled, ${j.resolved} markets resolved`);
+      const j = await this.post("end", { gameId: this.gameId, winner, imposter, alive, replayHash });
+      this.onStatus(`chain: game ${this.gameId} settled, ${j.resolved} markets resolved, replay ${replayHash.slice(0, 10)}…`);
     });
   }
 }

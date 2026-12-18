@@ -27,20 +27,27 @@ pub mod solsus_solana {
     /// Replaces: AgentRegistry.registerAgent(name)
     pub fn register_agent(ctx: Context<RegisterAgent>, colour: String) -> Result<()> {
         let s = &mut ctx.accounts.agent_stats;
-        s.colour = colour.clone();
-        s.games_played = 0;
-        s.wins = 0;
-        s.bump = ctx.bumps.agent_stats;
-        emit!(AgentCreated { colour, authority: ctx.accounts.authority.key() });
+        let caller = ctx.accounts.authority.key();
+        // init_if_needed: the owner is fixed by the first registration. Later calls are
+        // no-ops for the owner and rejected for anyone else, so a colour can't be taken over.
+        if s.authority == Pubkey::default() {
+            s.colour = colour.clone();
+            s.authority = caller;
+            s.bump = ctx.bumps.agent_stats;
+            emit!(AgentCreated { colour, authority: caller });
+        } else {
+            require!(s.authority == caller, SolSusError::NotAgentAuthority);
+        }
         Ok(())
     }
 
     /// Update AgentStats after a game.
     /// Replaces: AgentRegistry.updateAgent(id, won)
-    pub fn update_agent(ctx: Context<UpdateAgent>, colour: String, won: bool) -> Result<()> {
+    pub fn update_agent(ctx: Context<UpdateAgent>, _colour: String, won: bool) -> Result<()> {
         let s = &mut ctx.accounts.agent_stats;
-        s.games_played += 1;
-        if won { s.wins += 1; }
+        require!(s.authority == ctx.accounts.authority.key(), SolSusError::NotAgentAuthority);
+        s.games_played = s.games_played.checked_add(1).ok_or(SolSusError::Overflow)?;
+        if won { s.wins = s.wins.checked_add(1).ok_or(SolSusError::Overflow)?; }
         emit!(AgentUpdated { colour: s.colour.clone(), won });
         Ok(())
     }
@@ -180,11 +187,11 @@ pub mod solsus_solana {
             record.bump = ctx.bumps.bet_record;
         }
         if yes {
-            market.yes_pool += amount_lamports;
-            record.yes_amount += amount_lamports;
+            market.yes_pool = market.yes_pool.checked_add(amount_lamports).ok_or(SolSusError::Overflow)?;
+            record.yes_amount = record.yes_amount.checked_add(amount_lamports).ok_or(SolSusError::Overflow)?;
         } else {
-            market.no_pool += amount_lamports;
-            record.no_amount += amount_lamports;
+            market.no_pool = market.no_pool.checked_add(amount_lamports).ok_or(SolSusError::Overflow)?;
+            record.no_amount = record.no_amount.checked_add(amount_lamports).ok_or(SolSusError::Overflow)?;
         }
         emit!(BetPlaced {
             game_id: market.game_id,
@@ -208,6 +215,7 @@ pub mod solsus_solana {
         imposter_colour: String,
         winner: String,
         outcomes: Vec<bool>,
+        replay_hash: [u8; 32],
     ) -> Result<()> {
         let gs = &mut ctx.accounts.game_state;
         require!(gs.status == GameStatus::Running, SolSusError::GameNotRunning);
@@ -215,7 +223,10 @@ pub mod solsus_solana {
         gs.status = GameStatus::Finished;
         gs.imposter_colour = imposter_colour.clone();
         gs.winner = winner.clone();
-        emit!(GameFinished { game_id, imposter_colour, winner, outcomes });
+        // The replay hash is the SHA-256 of the match event log (src/chain/replay.ts), so the
+        // value on chain can be re-derived from the downloaded replay.
+        gs.game_hash = replay_hash;
+        emit!(GameFinished { game_id, imposter_colour, winner, outcomes, replay_hash });
         Ok(())
     }
 
@@ -255,6 +266,7 @@ pub mod solsus_solana {
     ) -> Result<()> {
         let gs = &ctx.accounts.game_state;
         require!(gs.status == GameStatus::Finished, SolSusError::WrongStatus);
+        require!(gs.resolver == ctx.accounts.authority.key(), SolSusError::NotResolver);
         let m = &mut ctx.accounts.market_state;
         require!(!m.resolved, SolSusError::MarketAlreadyResolved);
         m.resolved = true;
@@ -746,9 +758,10 @@ pub struct AgentStats {
     pub colour: String,         // 4 + 32
     pub games_played: u64,
     pub wins: u64,
+    pub authority: Pubkey,      // who may update this record
     pub bump: u8,
 }
-impl AgentStats { pub const LEN: usize = 8 + 4 + 32 + 8 + 8 + 1; }
+impl AgentStats { pub const LEN: usize = 8 + 4 + 32 + 8 + 8 + 32 + 1; }
 
 #[account]
 #[derive(Default)]
@@ -861,7 +874,7 @@ impl PrizeClaim { pub const LEN: usize = 8 + 32 + 32 + 8 + 1; }
 #[instruction(colour: String)]
 pub struct RegisterAgent<'info> {
     #[account(
-        init, payer = authority, space = AgentStats::LEN,
+        init_if_needed, payer = authority, space = AgentStats::LEN,
         seeds = [b"agent", colour.as_bytes()], bump
     )]
     pub agent_stats: Account<'info, AgentStats>,
@@ -1299,8 +1312,9 @@ pub enum GameStatus {
 #[event] pub struct GameCreated    { pub game_id: u64,   pub game_hash: [u8; 32] }
 #[event] pub struct GameFinished   {
     pub game_id: u64, pub imposter_colour: String,
-    pub winner: String, pub outcomes: Vec<bool>,
+    pub winner: String, pub outcomes: Vec<bool>, pub replay_hash: [u8; 32],
 }
+#[event] pub struct MarketResolved { pub game_id: u64, pub market_index: u8, pub outcome: bool }
 #[event] pub struct MarketCreated  { pub game_id: u64, pub market_index: u8, pub question: String }
 #[event] pub struct BetPlaced      {
     pub game_id: u64, pub market_index: u8,
@@ -1353,4 +1367,5 @@ pub enum SolSusError {
     #[msg("No agent tokens held")]         NoAgentTokens,
     #[msg("Invalid token state account")]  NotWritableTokenState,
     #[msg("Arithmetic overflow")]           Overflow,
+    #[msg("Caller does not own this agent record")] NotAgentAuthority,
 }
