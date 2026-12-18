@@ -140,7 +140,10 @@ function drawHud(ctx: CanvasRenderingContext2D, sim: Sim, view: RenderView) {
   const tc = view.cameraTarget;
   const role = sim.role(tc);
   const showRole = view.revealImposter || tc === view.human;
-  if (showRole) {
+  if (showRole && !sim.imposter) {
+    // server-run spectator stream withholds the Imposter while bets are open
+    text(ctx, `Following: ${tc} (role hidden until bets close)`, 20, 70, 16, WHITE);
+  } else if (showRole) {
     text(ctx, `${view.human ? "Role" : "Following"}: ${tc} (${role})`, 20, 70, 16, role === "IMPOSTER" ? "rgb(255,80,80)" : "rgb(100,255,100)");
   } else {
     text(ctx, `Following: ${tc}`, 20, 70, 16, WHITE);

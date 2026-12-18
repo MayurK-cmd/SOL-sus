@@ -1,7 +1,7 @@
 // One-time setup after deploying the program: create the Config PDA that names the admin key.
 // The admin is the only key allowed to register agents, create games, agent tokens, prize pools
 // and server markets (indices below USER_MARKET_START). Point it at the server writer's keypair
-// (SOLANA_KEYPAIR_PATH in the web app) so /api/chain/start can create matches.
+// (SOLANA_KEYPAIR_PATH in the web app) so the server-run match (src/server/match.ts) can record matches.
 //
 //   npx tsx scripts/init-config.ts [ADMIN_PUBKEY]
 //

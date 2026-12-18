@@ -35,7 +35,8 @@ Run it on a long-lived Node host (the relay and the on-chain writer keep state i
 | --- | --- |
 | LLM agents | `LLM_PROVIDER`, `LLM_MODEL`, `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` |
 | Multiplayer | `NEXT_PUBLIC_MP_URL` (browser -> relay, default `ws://<host>:3001`) |
-| Record matches on Solana | `CHAIN_WRITER=1`, `SOLANA_KEYPAIR_PATH`, `CHAIN_API_KEY` (spends SOL; devnet only) |
+| Record matches on Solana | `CHAIN_WRITER=1`, `SOLANA_KEYPAIR_PATH` = the Config admin (spends SOL; devnet only) |
+| Server-run matches | `MATCH_INTERMISSION_MS`, `MATCH_ALWAYS_ON` (see `.env.example`) |
 | Solana token page `/trade` | `NEXT_PUBLIC_SOLSUS_PROGRAM_ID`, `SOLANA_RPC_URL` (optional `TRADING_API_KEY`) |
 
 See `README.md` for details and what is verified.

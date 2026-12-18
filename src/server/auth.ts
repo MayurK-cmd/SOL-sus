@@ -8,7 +8,7 @@ import { NextResponse } from "next/server";
  *
  * Returns a response to send back when the request is refused, or null when it may proceed.
  */
-export function requireApiKey(req: Request, envName: "CHAIN_API_KEY" | "TRADING_API_KEY"): NextResponse | null {
+export function requireApiKey(req: Request, envName: "TRADING_API_KEY"): NextResponse | null {
   const key = process.env[envName];
   if (!key) {
     const devOpen = process.env.ALLOW_UNAUTHENTICATED_WRITES === "1" && process.env.NODE_ENV !== "production";

@@ -73,6 +73,16 @@ browser and in headless tests). **Solana is the record, money and settlement lay
 `contracts/solsus-solana`), and **MagicBlock Ephemeral Rollups are the live execution layer** for match and market
 state while a recorded game is running.
 
+**Spectator matches run on the server** (`src/server/match.ts`), not in a viewer's browser. The server picks
+the seed, steps the deterministic sim at 60 Hz and streams snapshots to every viewer of `/watch` over
+`/api/match/stream`, so everyone sees the same match and no browser can report a result. While the pre-game
+betting window is open the stream hides who the Imposter is. Each match publishes `sha256("solsus-seed:<seed>")`
+up front (and `create_game` stores it on chain); the seed is revealed when the match ends, and re-running
+`new Sim(map, { seed })` reproduces the winner and the replay hash (`/api/match/replay`,
+`scripts/match-server-test.ts`). The server writes recorded matches to Solana itself; there is no HTTP endpoint
+for writing a match on chain. A match starts when someone opens `/watch`; the next one starts after
+`MATCH_INTERMISSION_MS` while anyone is still watching (or always, with `MATCH_ALWAYS_ON=1`).
+
 Recorded-match lifecycle (server writer in `src/server/chain.ts`, enabled with `CHAIN_WRITER=1`):
 
 1. On the base layer: `register_agent`, `create_game`, `create_market` (auto markets: crew-wins plus per-colour
@@ -84,16 +94,16 @@ Recorded-match lifecycle (server writer in `src/server/chain.ts`, enabled with `
 4. `commit_and_undelegate_game` settles state back to Solana base layer; `resolve_market_base` resolves markets.
 5. `claim_reward` pays winners pro rata: `your bet x total pool / winning pool`.
 
-After any match, **Download replay** saves the full event log and shows its SHA-256 hash. That hash is what
-`finish_game` writes into `GameState.game_hash`, so the value on chain is one you can recompute from the
-downloaded file, and recordings are tamper-evident. Tick the toolbar checkbox
-**Record on Solana (next match)** to make the game write its own match on chain. This spends SOL from the
-configured devnet keypair, so it is off unless you enable it (see below).
+After a spectator match, **Replay** shows the revealed seed and the full event log with its SHA-256 hash. That
+hash is what `finish_game` writes into `GameState.game_hash`, so the value on chain is one you can recompute from
+the seed or the log. Recording on chain spends SOL from the configured devnet keypair, so it is off unless the
+server sets `CHAIN_WRITER=1` (see below). Single-player matches (`/watch?mode=play`) run locally and are never
+recorded.
 
 ## Betting, agent tokens and prize pools (on Solana)
 
 - **Markets** are YES/NO questions tied to a game. Auto-generated match markets appear in `/bet` automatically;
-  anyone can also create their own (`create_market` from any wallet) and, while the market is empty and
+  anyone can also create their own (`create_market` from any wallet, at market index 128–255; lower indices are reserved for the server's markets) and, while the market is empty and
   unresolved, edit its question (`update_market`) or delete it (`delete_market`, rent refunded). Bets custody
   real lamports in the market PDA.
 - **Agent tokens** (`/trade`): one SPL token per agent colour with 1,000,000 supply held in a program vault.
@@ -130,7 +140,7 @@ Copy `.env.example` to `.env.local` to configure the optional pieces:
 | LLM agents | `LLM_MODE`, `LLM_PROVIDER` (`openai` / `anthropic` / `ollama`), `LLM_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_URL` |
 | Online rooms | `NEXT_PUBLIC_MP_URL` (defaults to `ws://<host>:3001`) |
 | Solana | `NEXT_PUBLIC_SOLANA_RPC_URL`, `NEXT_PUBLIC_SOLSUS_PROGRAM_ID` |
-| Record matches on chain | `CHAIN_WRITER=1`, `SOLANA_KEYPAIR_PATH`, `CHAIN_API_KEY`, `MAGICBLOCK_ROUTER_URL` |
+| Record matches on chain | `CHAIN_WRITER=1`, `SOLANA_KEYPAIR_PATH` (the Config admin), `MAGICBLOCK_ROUTER_URL` |
 | Agent tokens | Solana program above (`NEXT_PUBLIC_SOLSUS_PROGRAM_ID`, `SOLANA_RPC_URL`); optional `TRADING_API_KEY` for the game-state push endpoint |
 
 ## Deploy the program

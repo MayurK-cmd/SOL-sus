@@ -5,7 +5,8 @@
 //   end   : finish_game (ER) -> commit_and_undelegate_game (ER) -> wait base layer -> resolve_market_base*
 //
 // DEVNET ONLY and OFF by default: it spends the SOL of the keypair in SOLANA_KEYPAIR / SOLANA_KEYPAIR_PATH,
-// so it only runs when CHAIN_WRITER=1 (and requires CHAIN_API_KEY, see src/server/auth.ts). Not exercised against a live
+// so it only runs when CHAIN_WRITER=1. Called only by the server-run match (src/server/match.ts); no HTTP route
+// lets a browser write to the chain. Not exercised against a live
 // validator in this repo's tests — see README.md.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";

@@ -5,13 +5,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Assets, Audio_, loadAssets } from "~/engine/assets";
 import { Colour, DT, HEIGHT, WIDTH } from "~/engine/constants";
 import { HitRegion, render } from "~/engine/render";
-import { Sim, SimEvent } from "~/engine/sim";
+import { Sim, SimEvent, type Snapshot } from "~/engine/sim";
 import {
   ADMIN_MAP, CAFE_COMP, GAS_CAN_POS, GAS_CAN_RADIUS, SECURITY_MONITOR, TASKS, TaskUI,
 } from "~/engine/tasks";
 import { buildReplay, downloadReplay } from "~/chain/replay";
 import { useAgentBrain } from "~/engine/llm";
-import { ChainRecorder } from "~/chain/recorder";
+import type { MatchInfo, StreamMsg } from "~/server/match";
 
 export type GameMode = "watch" | "play";
 const HUMAN: Colour = "Red";
@@ -28,10 +28,9 @@ export default function GameCanvas({ mode }: { mode: GameMode }) {
   const [phase, setPhase] = useState("pregame");
   const [llm, setLlm] = useState(false);
   const [replayHash, setReplayHash] = useState<string | null>(null);
-  const [chain, setChain] = useState(false);
-  const [chainStatus, setChainStatus] = useState("");
-  const chainOn = useRef(false);
-  const recorder = useRef<ChainRecorder | null>(null);
+  /** Watch mode: the server runs the match; this is its public info (seed commitment, chain status). */
+  const [matchInfo, setMatchInfo] = useState<MatchInfo | null>(null);
+  const [streamError, setStreamError] = useState<string | null>(null);
 
   const assets = useRef<Assets | null>(null);
   const audio = useRef<Audio_ | null>(null);
@@ -48,20 +47,18 @@ export default function GameCanvas({ mode }: { mode: GameMode }) {
   useEffect(() => {
     llmOn.current = llm;
   }, [llm]);
-  useEffect(() => {
-    chainOn.current = chain;
-  }, [chain]);
 
   const newMatch = useCallback(() => {
     const a = assets.current!;
     const au = audio.current;
     setReplayHash(null);
+    // Watch mode is a mirror of the server-run match (see /api/match/stream): it never steps and
+    // only renders server snapshots, so results and on-chain records never come from this browser.
     const s = new Sim(a.mapData, {
       human: mode === "play" ? HUMAN : null,
       preGameTicks: mode === "play" ? 0 : undefined,
       onEvent: (e) => {
         setLog((l) => [...l.slice(-60), e]);
-        recorder.current?.event(e);
         if (!au) return;
         if (e.kind === "kill") au.play("kill");
         else if (e.kind === "meeting") {
@@ -74,20 +71,17 @@ export default function GameCanvas({ mode }: { mode: GameMode }) {
         if (e.kind === "win") {
           au.stop("music");
           au.play(e.data?.winner === "CREW" ? "victory_crew" : "victory_imposter");
-          buildReplay(s).then((r) => {
-            setReplayHash(r.hash);
-            recorder.current?.end(e.data?.winner as "CREW" | "IMPOSTER", s.imposter, s.aliveColours(), r.hash);
-          });
+          if (mode === "play") buildReplay(s).then((r) => setReplayHash(r.hash));
         }
         if (e.kind === "vent") au.play("vent");
       },
     });
+    if (mode === "watch") {
+      s.mirror = true;
+      s.eventLog.length = 0;
+      s.fullLog.length = 0;
+    }
     sim.current = s;
-    recorder.current = null;
-    if (chainOn.current) {
-      recorder.current = new ChainRecorder(setChainStatus);
-      recorder.current.start(s.allColours);
-    } else setChainStatus("");
     tasks.current = new TaskUI({
       sfx: (n) => au?.play(n),
       stop: (n) => au?.stop(n),
@@ -104,7 +98,7 @@ export default function GameCanvas({ mode }: { mode: GameMode }) {
     setLog([...s.eventLog]);
     showMap.current = false;
     paused.current = false;
-    camIdx.current = mode === "play" ? s.allColours.indexOf(HUMAN) : s.allColours.indexOf(s.imposter);
+    camIdx.current = mode === "play" ? s.allColours.indexOf(HUMAN) : 0;
     if (au && started) {
       au.stopAll();
       au.play("music");
@@ -165,6 +159,28 @@ export default function GameCanvas({ mode }: { mode: GameMode }) {
     if (def) t.openTask(def.id);
   }, [mode]);
 
+  // ---- watch mode: follow the server-run match ------------------------------
+  useEffect(() => {
+    if (!ready || !started || mode !== "watch") return;
+    let matchNo: number | null = null;
+    const es = new EventSource("/api/match/stream");
+    es.onmessage = (ev) => {
+      const m = JSON.parse(ev.data) as StreamMsg;
+      if (m.t === "match") {
+        if (matchNo !== null && m.info.matchNo !== matchNo) newMatch(); // next match: fresh mirror
+        matchNo = m.info.matchNo;
+        setMatchInfo(m.info);
+        setReplayHash(m.info.replayHash);
+        setStreamError(null);
+      } else if (m.t === "snap") {
+        // the Imposter is withheld (null) while bets are open
+        sim.current?.applySnapshot({ ...m.s, imposter: (m.s.imposter ?? "") as Snapshot["imposter"] });
+      } else if (m.t === "ev") sim.current?.ingestEvents(m.ev);
+    };
+    es.onerror = () => setStreamError("lost connection to the match server — retrying…");
+    return () => es.close();
+  }, [ready, started, mode, newMatch]);
+
   // ---- game loop -----------------------------------------------------------
   useEffect(() => {
     if (!ready || !started) return;
@@ -196,7 +212,7 @@ export default function GameCanvas({ mode }: { mode: GameMode }) {
         if (!paused.current) {
           s.step();
           tk.step(assets.current!);
-          if (llmOn.current) brain.tick(s);
+          if (llmOn.current && mode === "play") brain.tick(s);
           if (mode === "play" && s.phase === "playing" && (s.ent(HUMAN).vx || s.ent(HUMAN).vy) && ++stepSound % 14 === 0) audio.current?.play("step");
         }
         acc -= DT;
@@ -225,7 +241,7 @@ export default function GameCanvas({ mode }: { mode: GameMode }) {
       keys.current.add(e.code);
       tk.keyDown(e.code);
 
-      if (e.code === "Space" && s.phase === "over") return newMatch();
+      if (e.code === "Space" && s.phase === "over" && mode === "play") return newMatch();
       if (mode === "watch") {
         if (e.code === "Tab") {
           const alive = s.aliveColours();
@@ -331,7 +347,7 @@ export default function GameCanvas({ mode }: { mode: GameMode }) {
             <p>
               {mode === "play"
                 ? "WASD/arrows move · SPACE interacts (tasks, vents, emergency button) · ENTER kills · TAB map · CTRL/SHIFT sabotage lights/reactor (imposter, or fix them at the panel) · ALT hops vents · P pauses. Crew win by finishing all 8 tasks or ejecting the imposter."
-                : "Ten AI agents, one Imposter. TAB cycles the camera, 1–9 picks an agent."}
+                : "Ten AI agents, one Imposter, run live on the server — everyone watching sees the same match. TAB cycles the camera, 1–9 picks an agent."}
             </p>
             <button className="btn" onClick={start}>
               Start
@@ -344,14 +360,26 @@ export default function GameCanvas({ mode }: { mode: GameMode }) {
         <Link href="/">← Home</Link>
         <Link href="/bet">Betting markets</Link>
         {phase === "pregame" && <span className="pill">Pre-game trading — bets close when the countdown ends</span>}
-        <label className="pill" title="Let an LLM write dialogue and cast votes (needs OPENAI_API_KEY or ANTHROPIC_API_KEY on the server)">
-          <input type="checkbox" checked={llm} onChange={(e) => setLlm(e.target.checked)} /> LLM agents
-        </label>
-        <label className="pill" title="Writes this match to Solana devnet via /api/chain (server needs CHAIN_WRITER=1 and a funded keypair). Applies from the next match.">
-          <input type="checkbox" checked={chain} onChange={(e) => setChain(e.target.checked)} /> Record on Solana (next match)
-        </label>
-        {chainStatus && <span className="pill">{chainStatus}</span>}
-        {phase === "over" && sim.current && (
+        {mode === "play" && (
+          <label className="pill" title="Let an LLM write dialogue and cast votes (needs OPENAI_API_KEY or ANTHROPIC_API_KEY on the server)">
+            <input type="checkbox" checked={llm} onChange={(e) => setLlm(e.target.checked)} /> LLM agents
+          </label>
+        )}
+        {mode === "watch" && matchInfo && (
+          <>
+            <span className="pill" title="sha256 of the match seed, published before the match; the seed is revealed when it ends">
+              Match #{matchInfo.matchNo} · seed commit {matchInfo.seedCommit.slice(0, 10)}…
+            </span>
+            <span className="pill">{matchInfo.chainStatus}</span>
+          </>
+        )}
+        {mode === "watch" && streamError && <span className="pill">{streamError}</span>}
+        {mode === "watch" && matchInfo?.status === "over" && (
+          <a className="btn small ghost" style={{ marginLeft: 0 }} href="/api/match/replay" target="_blank" rel="noreferrer">
+            Replay · seed {matchInfo.seed} · {replayHash?.slice(0, 10)}…
+          </a>
+        )}
+        {mode === "play" && phase === "over" && sim.current && (
           <button className="btn small ghost" style={{ marginLeft: 0 }} onClick={() => buildReplay(sim.current!).then(downloadReplay)}>
             Download replay{replayHash ? ` · ${replayHash.slice(0, 10)}…` : ""}
           </button>
