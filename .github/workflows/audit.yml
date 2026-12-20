@@ -1,0 +1,79 @@
+name: Audit
+
+# Known-vulnerability scan of the whole dependency tree (dependency-review only checks what a PR
+# adds). Runs weekly, when a lockfile changes, and on demand.
+#
+# The npm gate is "critical" because the current high finding (postcss via next 15) and the
+# moderate ones (via @solana/web3.js 1.x) are only fixed by major upgrades tracked separately;
+# the full report is always written to the job summary.
+on:
+  schedule:
+    - cron: "41 4 * * 1" # Mondays 04:41 UTC
+  push:
+    branches: [master]
+    paths: [package-lock.json, contracts/solsus-solana/Cargo.lock, .github/workflows/audit.yml]
+  pull_request:
+    paths: [package-lock.json, contracts/solsus-solana/Cargo.lock, .github/workflows/audit.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  npm:
+    name: npm audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Report (production dependencies)
+        run: |
+          {
+            echo "### npm audit (production dependencies)"
+            echo '```'
+            npm audit --omit=dev || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Fail on critical advisories
+        run: npm audit --omit=dev --audit-level=critical
+
+  cargo:
+    name: cargo audit (program)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: contracts/solsus-solana
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - name: Cache cargo-audit binary
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-${{ runner.os }}-v0.23
+      - name: Install cargo-audit
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-audit --locked --version "^0.23"
+      # Ignored, with the reason; anything else fails the job. Revisit when the blocking crates move:
+      #   RUSTSEC-2026-0620 curve25519-dalek 4.x (AVX-512 backend bug): pulled in by Solana's own crates,
+      #     5.x is not compatible yet; the SBF target has no AVX-512, so the on-chain program never uses
+      #     that backend.
+      #   RUSTSEC-2026-0235 rkyv 0.7 (archive validation): pulled in by MagicBlock's
+      #     magicblock-delegation-program-api; needs a MagicBlock SDK release. The program never
+      #     deserializes rkyv archives from untrusted input.
+      - name: cargo audit
+        run: |
+          cargo audit \
+            --ignore RUSTSEC-2026-0620 \
+            --ignore RUSTSEC-2026-0235
