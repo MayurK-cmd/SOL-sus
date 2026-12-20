@@ -12,13 +12,13 @@ echo "=== Anchor CLI ===" && anchor --version
 echo "=== Keypair ===" && $SOLANA address
 echo "=== Balance ===" && $SOLANA balance
 
-cd "$(dirname "$0")/../contracts/solsus-solana"
+cd "$(dirname "$0")/../contracts"
 
 echo ""
 echo "=== Building with cargo build-sbf (uses installed platform-tools) ==="
 # Skip anchor build (needs v1.57 download) — cargo build-sbf uses whatever
 # version Solana CLI shipped (v1.58 on agave 4.4.1).
-cargo build-sbf --manifest-path programs/solsus-solana/Cargo.toml 2>&1
+cargo build-sbf --manifest-path src/Cargo.toml 2>&1
 echo "BUILD EXIT: $?"
 
 echo ""

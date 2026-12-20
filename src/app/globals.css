@@ -70,7 +70,7 @@ header.top { display: flex; justify-content: space-between; align-items: center;
 }
 .pill { background: rgba(255,200,50,.15); color: #ffc832; padding: 4px 12px; border-radius: 20px; font-size: 13px; }
 
-/* A single game surface and an independently scrolling event history. */
+/* Shared game surface with player controls or a spectator sidebar. */
 .match-layout { max-width: none; padding: 0; background: #10182c; min-height: 100dvh; }
 .match-layout .canvasbox { border-radius: 0; }
 .match-layout .canvasbox:has(.overlay) { min-height: 300px; }
@@ -114,6 +114,16 @@ header.top { display: flex; justify-content: space-between; align-items: center;
 .match-log .eject { color: #ffab7c; }
 .match-log .speak { color: #bbd9ff; }
 .match-sidebar { min-height: 0; background: #101a30; color: #e9effb; overflow: auto; }
+.controls-toggle {
+  display: flex; align-items: center; justify-content: center; gap: 12px; width: 100%; min-height: 48px;
+  border: 0; background: transparent; color: #14f195; font: 600 15px var(--font-grotesk), "Segoe UI", sans-serif; cursor: pointer;
+}
+.controls-toggle:hover { background: #ffffff08; }
+.controls-toggle::after {
+  content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.controls-toggle[aria-expanded="true"]::after { transform: rotate(225deg); }
 .match-tabs { display: flex; gap: 2px; padding: 8px; border-bottom: 1px solid #ffffff20; }
 .match-tabs button { flex: 1; padding: 9px 4px; color: #adc0df; background: transparent; border: 0; cursor: pointer; }
 .match-tabs button[aria-pressed="true"] { color: #14f195; border-bottom: 2px solid #14f195; }
@@ -141,11 +151,10 @@ header.top { display: flex; justify-content: space-between; align-items: center;
   .match-sidebar .match-log { border: 0; }
   .match-sidebar .match-log[open] ul { max-height: calc(100dvh - 120px); }
   .match-log[open] summary::after { transform: rotate(-45deg); }
-  .match-layout:has(.player-sidebar .match-log:not([open])) { grid-template-columns: minmax(0, 1fr) 48px; }
-  .player-sidebar:has(.match-log:not([open])) .match-tabs { display: none; }
-  .player-sidebar .match-log:not([open]) summary {
-    writing-mode: vertical-rl; height: 100dvh; width: 100%; padding: 18px 0; font-size: 15px;
-  }
+  .match-layout:has(.controls-toggle[aria-expanded="false"]) { grid-template-columns: minmax(0, 1fr) 48px; }
+  .controls-toggle[aria-expanded="false"] { writing-mode: vertical-rl; height: 100%; }
+  .controls-toggle[aria-expanded="false"]::after { transform: rotate(135deg); }
+  .controls-toggle[aria-expanded="true"]::after { transform: rotate(-45deg); }
   .match-log:not([open]) summary::after { transform: rotate(135deg); margin: 8px 0; }
 }
 

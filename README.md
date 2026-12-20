@@ -79,7 +79,7 @@ hosting and set appropriate provider spending limits.
 
 The **gameplay simulation is off-chain TypeScript** (`src/engine/sim.ts`, no DOM access, runs identically in the
 browser and in headless tests). **Solana is the record, money and settlement layer** (Anchor program in
-`contracts/solsus-solana`), and **MagicBlock Ephemeral Rollups are the live execution layer** for match and market
+`contracts`), and **MagicBlock Ephemeral Rollups are the live execution layer** for match and market
 state while a recorded game is running.
 
 Recorded-match lifecycle (server writer in `src/server/chain.ts`, enabled with `CHAIN_WRITER=1`):
@@ -160,7 +160,7 @@ Copy `.env.example` to `.env.local` to configure the optional pieces:
 You need the Solana CLI and Anchor CLI (WSL on Windows works well):
 
 ```bash
-cd contracts/solsus-solana
+cd contracts
 anchor build
 anchor deploy   # deploys to the cluster in Anchor.toml (MagicBlock devnet RPC)
 ```
@@ -197,7 +197,7 @@ create/update/bet/delete against the deployed program.
 | `src/app`, `src/components` | Pages and UI (including `/bet` markets and `/trade` agent tokens)                        |
 | `src/hooks/useWallet.ts`    | Multi-wallet connection (Backpack, Solflare, Phantom, MetaMask)                          |
 | `server/`                   | Match simulation, WebSocket rooms, spectator feeds, recovery and voice signalling        |
-| `contracts/solsus-solana`   | Anchor program (Rust): matches, markets, agent tokens, prize pools                       |
+| `contracts`                 | Anchor program (Rust) for matches, markets, agent tokens and prize pools                 |
 | `public/assets`             | Game sprites, maps, sounds and font served at `/assets/`                                 |
 | `src/assets`                | README artwork and unused original media kept outside the web root                      |
 | `src/data/agent_personalities` | Agent personality traits, voices and dialogue                                         |

@@ -18,6 +18,6 @@ reproduce. We aim to acknowledge reports within a few days.
 
 ## Scope
 
-In scope: the Anchor program in `contracts/solsus-solana`, the Next.js app and its API routes,
+In scope: the Anchor program in `contracts`, the Next.js app and its API routes,
 the multiplayer relay in `server/`, and the CI/CD workflows. Third-party services (MagicBlock,
 Solana RPCs, wallets, LLM providers) should be reported to their maintainers.

@@ -18,7 +18,7 @@ updates:
         update-types: [minor, patch]
 
   - package-ecosystem: cargo
-    directory: /contracts/solsus-solana
+    directory: /contracts
     schedule:
       interval: weekly
       day: monday

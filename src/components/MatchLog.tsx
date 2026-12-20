@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import { FPS } from "~/engine/constants";
 import type { SimEvent } from "~/engine/sim";
 
-/** Only display the events the current player or spectator is allowed to see. */
+/** Display the events available to the current spectator. */
 export default function MatchLog({ events }: { events: SimEvent[] }) {
   const list = useRef<HTMLUListElement>(null);
   const following = useRef(true);

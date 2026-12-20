@@ -11,9 +11,9 @@ on:
     - cron: "41 4 * * 1" # Mondays 04:41 UTC
   push:
     branches: [master]
-    paths: [package-lock.json, contracts/solsus-solana/Cargo.lock, .github/workflows/audit.yml]
+    paths: [package-lock.json, contracts/Cargo.lock, .github/workflows/audit.yml]
   pull_request:
-    paths: [package-lock.json, contracts/solsus-solana/Cargo.lock, .github/workflows/audit.yml]
+    paths: [package-lock.json, contracts/Cargo.lock, .github/workflows/audit.yml]
   workflow_dispatch:
 
 permissions:
@@ -48,7 +48,7 @@ jobs:
     timeout-minutes: 15
     defaults:
       run:
-        working-directory: contracts/solsus-solana
+        working-directory: contracts
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

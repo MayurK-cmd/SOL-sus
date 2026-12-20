@@ -60,7 +60,6 @@ export default function OnlineGame() {
   const [players, setPlayers] = useState<LobbyPlayer[]>([]);
   const [code, setCode] = useState("");
   const [isHost, setIsHost] = useState(false);
-  const [log, setLog] = useState<SimEvent[]>([]);
   const [voiceOn, setVoiceOn] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [voiceMuted, setVoiceMuted] = useState(false);
@@ -115,7 +114,6 @@ export default function OnlineGame() {
     hits.current = [];
     keys.current.clear();
     showMap.current = false;
-    setLog([]);
     setOver(false);
   }, []);
 
@@ -298,7 +296,6 @@ export default function OnlineGame() {
         } else if (m.kind === "ev") {
           const events = m.ev as SimEvent[];
           s.ingestEvents(events);
-          setLog((list) => [...list, ...events].slice(-60));
           if (!m.history) events.forEach(onSimEvent);
         }
       });
@@ -629,7 +626,7 @@ export default function OnlineGame() {
         {spectatorLink}
         <button className="btn small ghost" onClick={() => leave()}>Leave room</button>
       </div>
-      <PlayerSidebar events={log} online />
+      <PlayerSidebar online />
     </div>
   );
 }

@@ -1,6 +1,6 @@
 // Solana agent-token trading state + on-chain reads (port of the old EVM
 // trading server). Agent tokens and prize pools live in the Anchor program
-// (contracts/solsus-solana); this module reads them over RPC and provides
+// (contracts/src/lib.rs). This module reads them over RPC and provides
 // config for clients. The in-memory `tradingState` remains for the game
 // backend push endpoint (/api/trading/game-state), as before.
 import { createHash } from "node:crypto";

@@ -44,7 +44,7 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
   const feed = useRef<ReturnType<typeof watchLive> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [muted, setMuted] = useState(!local);
-  const [log, setLog] = useState<SimEvent[]>([]);
+  const [spectatorLog, setSpectatorLog] = useState<SimEvent[]>([]);
   const [phase, setPhase] = useState("pregame");
   const [llm, setLlm] = useState(false);
   const [replayHash, setReplayHash] = useState<string | null>(null);
@@ -101,10 +101,7 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
       onEvent: (e) => {
         recorder.current?.event(e);
         const visible = playerEvent(e, HUMAN);
-        if (visible) {
-          setLog((l) => [...l, visible].slice(-60));
-          playEvent(visible);
-        }
+        if (visible) playEvent(visible);
         if (e.kind === "win" && s.imposter) {
           recorder.current?.end(e.data?.winner as "CREW" | "IMPOSTER", s.imposter, s.aliveColours());
         }
@@ -121,7 +118,6 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
       complete: (id) => s.taskCompleted(id),
     });
     debugMatch(s, tasks.current);
-    setLog(s.eventLog.flatMap(e => playerEvent(e, HUMAN) ?? []));
     showMap.current = false;
     paused.current = false;
     setIsPaused(false);
@@ -134,16 +130,16 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
     }
   }, [started, playEvent]);
 
-  // Room results can be followed by an unredacted event history. Wait for
-  // the winning event before hashing or offering a download.
-  const replayReady = phase === "over" && log.at(-1)?.kind === "win";
+  // Solo results are complete immediately. Spectators may receive the
+  // unredacted event history after the final snapshot.
+  const replayReady = phase === "over" && (local || spectatorLog.at(-1)?.kind === "win");
   useEffect(() => {
     const s = sim.current;
     if (!replayReady || !s) return;
     let current = true;
     void buildReplay(s).then(r => { if (current) setReplayHash(r.hash); });
     return () => { current = false; };
-  }, [replayReady, log]);
+  }, [replayReady, spectatorLog]);
 
   useEffect(() => {
     if (!ready || !started || local) return;
@@ -157,7 +153,7 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
           sim.current = null;
           paused.current = false;
           setIsPaused(false);
-          setLog([]);
+          setSpectatorLog([]);
           setMatchId("");
           debugMatch(null, null);
         }
@@ -169,7 +165,7 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
         setReplayHash(null);
         setMatchId(id);
         setMarketAuthority(authority);
-        setLog(s.eventLog.slice(-60));
+        setSpectatorLog(s.eventLog.slice(-60));
         setPhase(s.phase);
         camIdx.current = s.allColours.indexOf(s.imposter ?? s.aliveColours()[0] ?? s.allColours[0]);
         au.stopAll();
@@ -180,7 +176,7 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
       },
       onEvents(s, events, history) {
         if (paused.current || s !== sim.current) return;
-        setLog(s.eventLog.slice(-60));
+        setSpectatorLog(s.eventLog.slice(-60));
         if (!history) events.forEach(playEvent);
         else if (s.phase === "over") au.stopAll();
       },
@@ -518,7 +514,10 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
         {muteButton}
       </div>
 
-      {mode === "watch" ? <MatchSidebar events={log} phase={phase} colours={sim.current?.allColours ?? []} active={showGame} matchId={matchId} marketAuthority={marketAuthority} /> : <PlayerSidebar events={log} />}
+      {mode === "watch" ? (
+        <MatchSidebar events={spectatorLog} phase={phase} colours={sim.current?.allColours ?? []}
+          active={showGame} matchId={matchId} marketAuthority={marketAuthority} />
+      ) : <PlayerSidebar />}
     </div>
   );
 }
