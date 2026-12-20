@@ -1,8 +1,14 @@
 import type { Metadata } from "next";
-import { Space_Grotesk } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 
-const grotesk = Space_Grotesk({ subsets: ["latin"], weight: ["400", "500", "600", "700"], variable: "--font-grotesk", display: "swap" });
+// Use the variable font from google/fonts (ofl/spacegrotesk) without a build-time network request.
+const grotesk = localFont({
+  src: "./fonts/space-grotesk/SpaceGrotesk.ttf",
+  weight: "300 700",
+  variable: "--font-grotesk",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   title: "SolSus",

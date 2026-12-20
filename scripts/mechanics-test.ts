@@ -7,9 +7,11 @@
 // emergency button and sabotages honour their cooldowns, tasks only count for crew, and a match
 // always terminates. It runs the real Sim, not a mock.
 import { readFileSync } from "node:fs";
+import { toChainEvents } from "../src/chain/replay";
+import { playerEvent } from "../src/engine/public-events";
 import { Sim } from "../src/engine/sim";
-import { KILL_COOLDOWN, KILL_RANGE, MAX_GAME_TICKS, SPRITE_H, SPRITE_W } from "../src/engine/constants";
-import { NO_OF_MISSIONS, REACTOR_FIX } from "../src/engine/tasks";
+import { COLOURS, KILL_COOLDOWN, KILL_RANGE, MAX_GAME_TICKS, SPRITE_H, SPRITE_W } from "../src/engine/constants";
+import { TASKS, REACTOR_FIX } from "../src/engine/tasks";
 import type { MapData } from "../src/engine/sim";
 
 const map: MapData = JSON.parse(readFileSync(new URL("../public/data/map.json", import.meta.url), "utf8"));
@@ -72,6 +74,9 @@ for (let seed = 1; seed <= 20; seed++) {
   const s = new Sim(map, { seed: 5, human: "Red", preGameTicks: 0, imposter: "Green" });
   const imp = s.ent("Green");
   const victim = s.ent("Blue");
+  // An unobstructed ship corridor, independent of the random spawn.
+  victim.x = 3046;
+  victim.y = 651;
   s.killCooldown = 0;
   imp.x = victim.x;
   imp.y = victim.y + KILL_RANGE + 40;
@@ -85,7 +90,9 @@ for (let seed = 1; seed <= 20; seed++) {
   ok(!s.tryKill("Red", "Yellow"), "crew cannot kill");
   s.killCooldown = 0;
   ok(!s.tryKill("Green", "Green"), "imposter cannot kill itself");
+  s.meetingCooldown = 0;
   s.startMeeting("Red");
+  ok(s.phase === "meeting", "kill test reached a meeting");
   s.killCooldown = 0;
   ok(!s.tryKill("Green", "Yellow"), "no kills during a meeting");
 }
@@ -109,6 +116,8 @@ for (let seed = 1; seed <= 20; seed++) {
   ok(s.ventTeleport("Red"), "vent teleport works while hidden");
   ok(e.x !== pos[0] || e.y !== pos[1], "teleport changed position");
   ok(!overlapsWall(e.x, e.y), "teleport destination is not inside a wall");
+  ok(toChainEvents(s).some(e => e.type === "VENT"), "vent events survive replay export");
+  ok(!s.fullLog.some(e => e.kind === "vent" && playerEvent(e, "Blue")), "vent events are private in play");
 }
 
 // ---- 5. emergency button -------------------------------------------------------------------
@@ -128,8 +137,10 @@ for (let seed = 1; seed <= 20; seed++) {
   const crew = new Sim(map, { seed: 6, human: "Red", preGameTicks: 0, imposter: "Green" });
   crew.taskCompleted("stabilize");
   ok(crew.tasksDone === 1, "crew task counts", String(crew.tasksDone));
-  for (let i = 1; i < NO_OF_MISSIONS; i++) crew.taskCompleted("t" + i);
-  ok(crew.phase === "over" && crew.winner === "CREW", "crew win after all tasks");
+  for (const task of TASKS) crew.taskCompleted(task.id);
+  ok(crew.tasksDone === 8 && crew.taskGoal === 27 && crew.phase === "playing", "personal completion counts once toward the team goal");
+  for (const c of ["Purple", "Blue", "Orange"] as const) for (const task of TASKS) crew.taskCompleted(task.id, c);
+  ok(crew.tasksDone === 27 && crew.phase === "over" && crew.winner === "CREW", "crew wins at the shared task target");
 
   const imp = new Sim(map, { seed: 6, human: "Red", preGameTicks: 0, imposter: "Red" });
   imp.taskCompleted("stabilize");
@@ -139,18 +150,28 @@ for (let seed = 1; seed <= 20; seed++) {
 
 // ---- 7. reactor meltdown ends the match for the imposter ------------------------------------
 {
-  const s = new Sim(map, { seed: 11, human: "Red", preGameTicks: 0, imposter: "Green" });
-  const e = s.ent("Green");
+  // Ten idle humans guarantee no strategic repair or automatic rescue.
+  const s = new Sim(map, { seed: 11, humans: [...COLOURS], preGameTicks: 0, imposter: "Green" });
   s.sabotageCd = 0;
   ok(s.toggleReactor("Green") === "sabotage", "imposter can start a meltdown");
   ok(s.reactorCritical, "reactor is critical");
-  (s as unknown as { aiReactorFix: boolean }).aiReactorFix = false;
-  // move the human away so they cannot fix it
-  const red = s.ent("Red");
-  red.x = REACTOR_FIX.pos[0] + 400;
-  red.y = REACTOR_FIX.pos[1];
-  for (let i = 0; i < 1300 && s.phase !== "over"; i++) s.step();
+  for (let i = 0; i < 1199; i++) s.step();
+  ok(s.reactorTimer === 1 && s.phase === "playing", "meltdown lasts a full 20 seconds");
+  s.step();
   ok(s.phase === "over" && s.winner === "IMPOSTER", "meltdown wins for the imposter", `${s.phase}/${s.winner}`);
+  const replay = toChainEvents(s);
+  ok(replay.some(e => e.type === "SABOTAGE" && e.agent_id === "Green") &&
+     replay.some(e => e.type === "POSITIONS") && replay.at(-1)?.data.reason === s.fullLog.at(-1)?.text,
+     "replay exports sabotage, positions and the reason for the win");
+
+  const rescued = new Sim(map, { seed: 11, human: "Red", preGameTicks: 0, imposter: "Green" });
+  rescued.sabotageCd = 0;
+  rescued.toggleReactor("Green");
+  const bot = rescued.ent("Blue");
+  [bot.x, bot.y] = REACTOR_FIX.pos;
+  rescued.step();
+  ok(!rescued.reactorCritical && rescued.fullLog.some(e => e.kind === "fixed" && e.data?.agent === "Blue"), "strategic bot at the reactor repairs it");
+  ok(toChainEvents(rescued).some(e => e.type === "REPAIR" && e.agent_id === "Blue"), "replay includes the repair");
 }
 
 // ---- 8. determinism and termination ---------------------------------------------------------
@@ -164,6 +185,83 @@ for (let seed = 1; seed <= 20; seed++) {
   ok(a.phase === "over", "a match always ends");
   ok(a.tick <= MAX_GAME_TICKS, "match ends within the tick limit", String(a.tick));
   ok(a.winner === b.winner && a.tick === b.tick && a.fullLog.length === b.fullLog.length, "same seed replays identically");
+}
+
+// A winning kill takes precedence over automatic reporting. The victim would
+// otherwise still be in this tick's turn order and could continue moving.
+{
+  const s = new Sim(map, { seed: 4, human: "Red", humans: [...COLOURS], imposter: "Red", preGameTicks: 0 });
+  for (const c of s.allColours) {
+    const e = s.ent(c);
+    e.alive = ["Red", "Blue", "Green"].includes(c);
+    [e.x, e.y] = map.playerSpawns[0];
+  }
+  s.ent("Blue").x += 20;
+  s.ent("Green").x += 40;
+  s.killCooldown = s.meetingCooldown = 0;
+  s.input.kill = true;
+  s.step();
+  ok(s.winner === "IMPOSTER" && s.phase === "over" && !s.ent("Blue").alive, "1v1 wins before the survivor can report");
+  s.startMeeting("Green");
+  s.taskCompleted("wires", "Green");
+  ok(s.phase === "over" && s.fullLog.filter(e => e.kind === "win").length === 1 && s.tasksDone === 0,
+    "terminal result cannot be reopened");
+}
+
+{
+  const s = new Sim(map, { seed: 3, human: "Red", humans: [...COLOURS], imposter: "Red", preGameTicks: 0 });
+  Object.assign(s.ent("Red"), { x: 3792, y: 2718 });
+  Object.assign(s.ent("Green"), { x: 3890, y: 2718 });
+  s.killCooldown = 0;
+  ok(!s.tryKill("Red", "Green"), "a solid obstacle blocks short-range kills");
+  s.ent("Green").x = 3780;
+  s.inputs.set("Green", { left: true, right: false, up: false, down: false, kill: false });
+  s.input.kill = true;
+  for (let i = 0; i < 70; i++) s.step();
+  ok(!s.ent("Green").alive && s.ent("Green").x === s.deadBodies[0]?.x, "killed actor never walks away from the report location");
+  s.taskCompleted("wifi", "Green");
+  ok(s.tasksDone === 0, "dying inside a task cancels credit");
+}
+
+{
+  // On the tick of a nearby kill, the last active bot completes the final task.
+  const s = new Sim(map, { seed: 3, human: "Red", humans: COLOURS.filter(c => c !== "Blue"), imposter: "Red", preGameTicks: 0 });
+  for (const c of ["Red", "Green", "Blue"] as const) {
+    Object.assign(s.ent(c), { x: c === "Blue" ? 3700 : c === "Green" ? 3740 : 3745, y: 1554 });
+  }
+  s.tasksDone = 26;
+  s.tick = 60; // start outside the bot's social movement window
+  for (let i = 0; i < 899; i++) s.step();
+  s.input.kill = true;
+  s.step();
+  ok(s.fullLog.slice(-3).map(e => e.kind).join(",") === "kill,task,win" && s.phase === "over" && s.winner === "CREW",
+    "report detection cannot reopen a final task win", JSON.stringify(s.fullLog.slice(-4)));
+}
+
+{
+  const s = new Sim(map, { seed: 2, preGameTicks: 0, human: "Red", humans: ["Red", "Green"] });
+  s.meetingCooldown = 0;
+  s.startMeeting("Red");
+  while (s.phase === "meeting" && s.meetingPhase !== 2 && s.tick < 1000) s.step();
+  ok(s.dialogueMessages.length === 8 && s.dialogueMessages.every(m => !s.humans.has(m.colour)), "only bots can generate dialogue");
+  const guest = new Sim(map);
+  guest.applySnapshot(s.snapshot());
+  ok(guest.spoken.size === 8 && guest.dialogueMessages.every(m => guest.spoken.has(m.colour)),
+    "guest knows every bot that has spoken");
+  const spoken = s.fullLog.filter(e => e.kind === "speak");
+  ok(spoken.every((e, i) => !i || e.tick - spoken[i - 1].tick >= 60), "at least one second between speakers");
+  s.humanVote(null, "Red");
+  s.humanVote(null, "Green");
+  for (let i = 0; i < 120; i++) s.step();
+  ok(s.phase === "meeting" && s.meetingPhase === 2, "vote results stay visible after all votes arrive");
+}
+
+{
+  const s = new Sim(map, { seed: 1, imposter: "Red", preGameTicks: 0 });
+  s.ent("Purple").alive = false;
+  ok(s.taskGoal === 18 && s.botTaskLimit * 8 >= 18, "survivors can finish a dead crewmate's assignment");
+  for (const c of s.allColours) s.ent(c).alive = ["Red", "Green", "Blue"].includes(c);
+  ok(s.taskGoal === 16, "two surviving crew can finish at most sixteen unique tasks");
 }
 
 if (failures) {

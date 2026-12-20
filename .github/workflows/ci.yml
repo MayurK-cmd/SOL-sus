@@ -1,0 +1,125 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  merge_group:
+  workflow_dispatch:
+
+# One run per branch/PR: a new push cancels the run it supersedes (never on master).
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+permissions:
+  contents: read
+
+env:
+  AGAVE_VERSION: "4.4.1"
+  CARGO_TERM_COLOR: always
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  web:
+    name: Web app (typecheck, tests, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      # Copies game assets into public/ and builds public/data/map.json, which the tests read.
+      - name: Sync assets and map
+        run: npm run sync
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Simulation tests
+        run: npm test
+
+      - name: Mechanics and match regressions
+        run: npm run test:mechanics
+
+      - name: Online rooms and recovery
+        run: npm run test:online
+
+      - name: Cache Next.js build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .next/cache
+          key: nextjs-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ hashFiles('src/**', 'next.config.mjs') }}
+          restore-keys: nextjs-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
+
+      - name: Production build
+        run: npm run build
+
+  program:
+    name: Solana program (clippy, tests, SBF build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: contracts/solsus-solana
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: contracts/solsus-solana -> target
+
+      - name: Clippy (warnings are errors)
+        run: cargo clippy --locked -- -D warnings
+
+      - name: Host tests
+        run: cargo test --locked
+
+      # cargo build-sbf with Agave, refusing anything but an SBPF v3 ELF (the only version devnet
+      # accepts for new deployments; an older cargo-build-sbf silently emits v0).
+      - name: Build SBF program
+        id: build
+        uses: ./.github/actions/build-program
+        with:
+          agave-version: ${{ env.AGAVE_VERSION }}
+
+      - name: Upload program artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: solsus_solana-${{ github.sha }}
+          path: ${{ steps.build.outputs.so-path }}
+          if-no-files-found: error
+          retention-days: 14
+
+  # Single required status check for branch protection: passes only when every job above passed.
+  ci-ok:
+    name: CI passed
+    if: always()
+    needs: [web, program]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check job results
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != success ]; then exit 1; fi
+          done

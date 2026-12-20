@@ -1,0 +1,48 @@
+name: Dependency review
+
+# Blocks a PR that adds a dependency with a known high-severity advisory or a copyleft licence
+# incompatible with the project. Only looks at what the PR changes.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    name: Review new dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      DENY_LICENSES: AGPL-1.0-or-later, GPL-2.0-or-later, GPL-3.0-or-later, LGPL-2.0-or-later
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2 # Include the PR merge commit's base parent for local review.
+
+      - name: Check dependency comparison availability
+        id: graph
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/dependency-graph/compare/$BASE_SHA...$HEAD_SHA")
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        if: steps.graph.outputs.status != '403'
+        with:
+          fail-on-severity: high
+          deny-licenses: ${{ env.DENY_LICENSES }}
+          # fork PRs get a read-only token, so the action cannot comment; results are in the job log
+          comment-summary-in-pr: never
+
+      - name: Review npm changes when GitHub denies dependency graph access
+        if: steps.graph.outputs.status == '403'
+        run: |
+          echo "::warning::GitHub denied dependency review. Checking npm changes against the lockfile and npm audit."
+          node scripts/review-npm.mjs

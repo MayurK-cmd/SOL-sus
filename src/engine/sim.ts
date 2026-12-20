@@ -3,13 +3,13 @@
 import {
   AUTO_MEETING_INTERVAL, BODY_DETECT_RANGE, COLOURS, Colour, DIRECTIONS, DT, EJECT_TICKS,
   KILL_COOLDOWN, KILL_RANGE, MAX_GAME_TICKS, MEETING_ALERT_TICKS, MEETING_COOLDOWN,
-  MEETING_DIALOGUE_TICKS, MEETING_VOTE_TICKS, PLAYER_SPEED, PRE_GAME_TRADING_TICKS, SPRITE_H,
+  MEETING_DIALOGUE_TICKS, MEETING_VOTE_MIN_TICKS, MEETING_VOTE_TICKS, PLAYER_SPEED, PRE_GAME_TRADING_TICKS, SPRITE_H,
   SPRITE_W, Direction,
 } from "./constants";
 import { Action, AgentController, Observation, Role, SimpleAgent } from "./agents";
 import { Rng, choice, mulberry32, shuffle } from "./rng";
 import { assignPersonalities } from "./personalities";
-import { StrategicAgents } from "./strategy";
+import { AI_TASK_QUOTA, StrategicAgents } from "./strategy";
 import { LIGHTS_FIX, NO_OF_MISSIONS, REACTOR_FIX, TASKS } from "./tasks";
 
 export const SABOTAGE_COOLDOWN = 900; // 15 s
@@ -52,6 +52,11 @@ export interface SimEvent {
   data?: Record<string, unknown>;
 }
 
+export interface ReplayFrame {
+  tick: number;
+  positions: [Colour, number, number][];
+}
+
 export interface HumanInput {
   left: boolean;
   right: boolean;
@@ -87,7 +92,8 @@ const overlap = (ax: number, ay: number, bx: number, by: number, bw: number, bh:
 
 export type SnapEnt = [Colour, number, number, number, Entity["facing"], number, number, number, number, number];
 export interface Snapshot {
-  tick: number; phase: Phase; winner: Winner; imposter: Colour; colours: Colour[]; ents: SnapEnt[];
+  tick: number; phase: Phase; winner: Winner; imposter: Colour | null; colours: Colour[]; ents: SnapEnt[];
+  humans: Colour[]; spoken: Colour[]; taskGoal: number;
   bodies: { x: number; y: number; colour: Colour }[];
   killCooldown: number; meetingCooldown: number; sabotageCd: number;
   meetingPhase: 0 | 1 | 2; meetingTimer: number; meetingTrigger: Colour | null;
@@ -111,7 +117,8 @@ export class Sim {
   entities = new Map<Colour, Entity>();
   agents = new Map<Colour, AgentController>();
   allColours: Colour[] = [];
-  imposter!: Colour;
+  // Null only on a participant's mirror while the role is concealed.
+  imposter: Colour | null = null;
 
   phase: Phase = "playing";
   tick = 0;
@@ -144,6 +151,8 @@ export class Sim {
   sabotageCd = 0;
   hidden = new Set<Colour>(); // imposters currently inside a vent
   tasksDone = 0;
+  private readonly completed = new Map<Colour, Set<string>>();
+  private mirroredTaskGoal: number | null = null;
   /** AI task participation is enabled for the strategic agent mode. */
   strategicTasks = false;
   private ventCd = 0;
@@ -153,18 +162,23 @@ export class Sim {
   /** Optional LLM hook (see engine/llm.ts): return an action, "wait" to skip this tick, or null for the default agent. */
   llm: ((c: Colour, obs: Observation) => Action | "wait" | null) | null = null;
   private agentAction(c: Colour): Action {
-    const obs = this.observation(c);
-    if (!obs.meeting_active && this.strategicTasks) {
+    const strategicPlay = this.phase === "playing" && this.strategicTasks;
+    if (strategicPlay) {
       this.strategy ??= new StrategicAgents(this);
       const strategic = this.role(c) === "CREW" ? this.strategy.decide(c) : this.strategy.decideImposter(c);
       if (strategic) return strategic;
     }
+    const obs = this.observation(c);
+    // Fall back to wandering without overriding a decision to avoid a witnessed kill.
+    if (strategicPlay) obs.can_kill = false;
     return this.agents.get(c)!.getAction(obs);
   }
 
   eventLog: SimEvent[] = [];
   /** Full ordered log kept for the replay hash / export (eventLog is capped). */
   readonly fullLog: SimEvent[] = [];
+  /** Sampled positions for the completed replay only, never a live snapshot. */
+  track: ReplayFrame[] = [];
   input: HumanInput = { left: false, right: false, up: false, down: false, kill: false };
   /** Per-colour inputs for online matches (the local `input` is used for `human`). */
   readonly inputs = new Map<Colour, HumanInput>();
@@ -250,6 +264,21 @@ export class Sim {
   private dist(a: Entity, b: Entity) {
     return Math.hypot(a.x - b.x, a.y - b.y);
   }
+
+  /** Clip the segment between sprite centres against each solid tile rectangle. */
+  canSee(a: Pick<Entity, "x" | "y">, b: Pick<Entity, "x" | "y">): boolean {
+    const x = a.x + SPRITE_W / 2, y = a.y + SPRITE_H / 2;
+    const dx = b.x - a.x, dy = b.y - a.y;
+    for (const [wx, wy, w, h] of this.map.walls) {
+      if (Math.max(x, x + dx) < wx || Math.min(x, x + dx) > wx + w ||
+          Math.max(y, y + dy) < wy || Math.min(y, y + dy) > wy + h) continue;
+      if (!dx || !dy) return false;
+      const x1 = (wx - x) / dx, x2 = (wx + w - x) / dx;
+      const y1 = (wy - y) / dy, y2 = (wy + h - y) / dy;
+      if (Math.max(0, Math.min(x1, x2), Math.min(y1, y2)) <= Math.min(1, Math.max(x1, x2), Math.max(y1, y2))) return false;
+    }
+    return true;
+  }
   private isHuman(c: Colour) {
     return this.humans.has(c);
   }
@@ -264,7 +293,7 @@ export class Sim {
   observation(c: Colour): Observation {
     const e = this.ent(c);
     const alive = this.aliveColours();
-    const nearby = alive.filter((o) => o !== c && !this.hidden.has(o) && this.dist(e, this.ent(o)) <= KILL_RANGE);
+    const nearby = alive.filter((o) => o !== c && !this.hidden.has(o) && this.dist(e, this.ent(o)) <= KILL_RANGE && this.canSee(e, this.ent(o)));
     const inMeeting = this.phase === "meeting";
     return {
       position: [e.x, e.y],
@@ -280,7 +309,7 @@ export class Sim {
 
   // ---- physics ------------------------------------------------------------
 
-  private applyMove(c: Colour, dir: Direction | "") {
+  private applyMove(c: Colour, dir: Direction | "", maxDistance = Infinity) {
     const e = this.ent(c);
     e.vx = 0;
     e.vy = 0;
@@ -290,10 +319,11 @@ export class Sim {
       e.moving = false;
       return;
     }
-    if (f === "left") e.vx = -PLAYER_SPEED;
-    if (f === "right") e.vx = PLAYER_SPEED;
-    if (f === "up") e.vy = -PLAYER_SPEED;
-    if (f === "down") e.vy = PLAYER_SPEED;
+    const speed = Math.min(PLAYER_SPEED, maxDistance / DT);
+    if (f === "left") e.vx = -speed;
+    if (f === "right") e.vx = speed;
+    if (f === "up") e.vy = -speed;
+    if (f === "down") e.vy = speed;
     e.facing = f;
     e.frame[f] = (e.frame[f] + 1) % frameCount(e.colour, f);
   }
@@ -361,6 +391,7 @@ export class Sim {
 
   private stepPhysics() {
     for (const e of this.entities.values()) {
+      if (!e.alive) continue;
       if (e.vx !== 0) {
         const from = e.x;
         const to = from + e.vx * DT;
@@ -394,10 +425,11 @@ export class Sim {
     if (!victim.alive || !killer.alive || this.role(killerC) !== "IMPOSTER" || this.killCooldown > 0) return false;
     if (this.hidden.has(killerC) || this.hidden.has(victimC)) return false;
     if (killerC === victimC) return false;
-    if (this.dist(killer, victim) > KILL_RANGE) return false;
+    if (this.dist(killer, victim) > KILL_RANGE || !this.canSee(killer, victim)) return false;
     for (const witness of this.aliveColours()) {
       if (witness === killerC || witness === victimC || this.hidden.has(witness)) continue;
-      if (this.dist(this.ent(witness), victim) <= 200 && this.dist(this.ent(witness), killer) <= 200) {
+      const observer = this.ent(witness);
+      if (this.dist(observer, victim) <= 200 && this.dist(observer, killer) <= 200 && this.canSee(observer, victim) && this.canSee(observer, killer)) {
         const agent = this.agents.get(witness); if (agent instanceof SimpleAgent) agent.witness(killerC, "vent");
       }
     }
@@ -406,18 +438,19 @@ export class Sim {
     victim.moving = false;
     this.deadBodies.push({ x: victim.x, y: victim.y, colour: victimC });
     this.killCooldown = KILL_COOLDOWN;
-    this.log("kill", `${killerC} killed ${victimC}!`, { killer: killerC, victim: victimC });
+    this.log("kill", `${killerC} killed ${victimC}!`, { killer: killerC, victim: victimC, x: victim.x, y: victim.y });
+    this.checkWin();
     return true;
   }
 
   startMeeting(trigger: Colour) {
-    if (this.phase === "meeting" || this.meetingCooldown > 0) return;
+    if (this.phase !== "playing" || this.meetingCooldown > 0 || !this.ent(trigger).alive || this.reactorCritical) return;
     this.phase = "meeting";
     this.meetingPhase = 0;
     this.meetingTimer = 0;
     this.meetingTrigger = trigger;
     this.votes = new Map();
-    this.dialogueOrder = shuffle(this.rng, this.aliveColours());
+    this.dialogueOrder = shuffle(this.rng, this.aliveColours().filter(c => !this.isHuman(c)));
     this.dialogueMessages = [];
     this.spoken = new Set();
     this.agents.forEach((a) => a.resetVote());
@@ -442,7 +475,7 @@ export class Sim {
   humanVote(target: Colour | null, who: Colour | null = this.human) {
     if (!who || !this.humans.has(who) || this.phase !== "meeting" || this.meetingPhase !== 2) return;
     if (!this.ent(who).alive || this.votes.has(who)) return;
-    if (target && !this.ent(target).alive) return;
+    if (target !== null && !this.entities.get(target)?.alive) return;
     this.votes.set(who, target);
   }
 
@@ -502,15 +535,16 @@ export class Sim {
   }
 
   private checkBodyDetection() {
-    if (!this.deadBodies.length || this.phase === "meeting" || this.meetingCooldown > 0 || this.reactorCritical) return;
+    if (!this.deadBodies.length || this.phase !== "playing" || this.meetingCooldown > 0 || this.reactorCritical) return;
     for (const c of this.aliveColours()) {
       if (this.role(c) === "IMPOSTER") continue;
       const e = this.ent(c);
       for (const b of this.deadBodies) {
-        if (Math.hypot(e.x - b.x, e.y - b.y) <= BODY_DETECT_RANGE) {
+        if (Math.hypot(e.x - b.x, e.y - b.y) <= BODY_DETECT_RANGE && this.canSee(e, b)) {
           const agent = this.agents.get(c);
           if (agent instanceof SimpleAgent) for (const other of this.aliveColours()) {
-            if (other !== c && !this.hidden.has(other) && this.dist(e, this.ent(other)) <= BODY_DETECT_RANGE && Math.hypot(this.ent(other).x-b.x, this.ent(other).y-b.y) <= BODY_DETECT_RANGE) agent.witness(other, "body");
+            if (other !== c && !this.hidden.has(other) && this.dist(e, this.ent(other)) <= BODY_DETECT_RANGE &&
+                this.canSee(e, this.ent(other)) && Math.hypot(this.ent(other).x-b.x, this.ent(other).y-b.y) <= BODY_DETECT_RANGE) agent.witness(other, "body");
           }
           this.startMeeting(c);
           return;
@@ -519,31 +553,62 @@ export class Sim {
     }
   }
 
+  completedTasks(c: Colour): ReadonlySet<string> {
+    let done = this.completed.get(c);
+    if (!done) this.completed.set(c, done = new Set());
+    return done;
+  }
+
   get taskGoal(): number {
-    const humanCrew = [...this.humans].filter((h) => this.role(h) === "CREW").length;
-    const crewCount = this.allColours.filter((c) => this.role(c) === "CREW").length;
-    // Shared progress lets active crew compensate for a disconnected or idle player.
-    // The larger human-game target and slower AI tasks leave time for player interaction.
-    return this.strategicTasks ? (this.freeplay ? 3 : 2) * crewCount : NO_OF_MISSIONS * humanCrew;
+    if (this.mirror && this.mirroredTaskGoal !== null) return this.mirroredTaskGoal;
+    // Keep the original goal unless it exceeds every surviving player's remaining
+    // unique tasks. Work already credited to a dead player still counts.
+    let target = 0, capacity = this.tasksDone;
+    for (const c of this.allColours) {
+      if (this.role(c) !== "CREW" || (!this.strategicTasks && !this.isHuman(c))) continue;
+      target += this.strategicTasks ? (this.freeplay ? 3 : AI_TASK_QUOTA) : NO_OF_MISSIONS;
+      if (this.ent(c).alive) capacity += NO_OF_MISSIONS - (this.completed.get(c)?.size ?? 0);
+    }
+    return Math.min(target, capacity);
+  }
+
+  /** Redistribute unfinished assignments without requiring any duplicate task. */
+  get botTaskLimit(): number {
+    const crew = this.aliveColours().filter(c => this.role(c) === "CREW");
+    const assigned = crew.reduce((sum, c) => sum + (this.completed.get(c)?.size ?? 0), 0);
+    const needed = this.taskGoal - this.tasksDone + assigned;
+    return Math.max(AI_TASK_QUOTA + (this.freeplay ? 2 : 0), Math.ceil(needed / Math.max(1, crew.length)));
   }
 
   private checkWin(): boolean {
-    if (this.taskGoal > 0 && this.tasksDone >= this.taskGoal) {
-      return this.finish("CREW", "CREW WINS ? task goal reached!");
-    }
+    if (this.winner) return true;
     const alive = this.aliveColours();
     const crew = alive.filter((c) => this.role(c) === "CREW");
     const imps = alive.filter((c) => this.role(c) === "IMPOSTER");
     if (!imps.length) return this.finish("CREW", "CREW WINS — the imposter was eliminated!");
-    if (imps.length >= crew.length) return this.finish("IMPOSTER", "IMPOSTER WINS — crew is outnumbered!");
+    if (imps.length >= crew.length) return this.finish("IMPOSTER", "IMPOSTER WINS — the Imposter reached parity!");
+    const goal = this.taskGoal;
+    if (goal > 0 && this.tasksDone >= goal) return this.finish("CREW", "CREW WINS — task goal reached!");
     return false;
   }
 
   private finish(w: "CREW" | "IMPOSTER", msg: string) {
+    if (this.winner) return true;
     this.phase = "over";
     this.winner = w;
-    this.log("win", msg, { winner: w, imposter: this.imposter, alive: this.aliveColours() });
+    this.recordPositions();
+    this.log("win", msg, { winner: w, imposter: this.imposter, alive: this.aliveColours(), reason: msg });
     return true;
+  }
+
+  private recordPositions() {
+    const positions = this.allColours.map((c): [Colour, number, number] => {
+      const e = this.ent(c);
+      return [c, Math.round(e.x), Math.round(e.y)];
+    });
+    const previous = this.track[this.track.length - 1];
+    if (previous?.tick === this.tick) previous.positions = positions;
+    else this.track.push({ tick: this.tick, positions });
   }
 
   // ---- main step (one 1/60 s tick) ---------------------------------------
@@ -588,8 +653,11 @@ export class Sim {
         this.log("info", "Dialogue phase started...");
       }
     } else if (this.meetingPhase === 1) {
-      for (const c of this.dialogueOrder) {
-        if (!this.spoken.has(c) && this.ent(c).alive) {
+      // Leave a reading window after every line, including the last one.
+      // The first line has the alert plus its own slot for optional rewriting.
+      const interval = Math.floor(MEETING_DIALOGUE_TICKS / (this.dialogueOrder.length + 1));
+      if (this.meetingTimer % interval === 0) for (const c of this.dialogueOrder) {
+        if (!this.isHuman(c) && !this.spoken.has(c) && this.ent(c).alive) {
           const act = this.agentAction(c);
           if (act.type === "SPEAK") {
             this.dialogueMessages.push({ colour: c, text: act.data });
@@ -600,12 +668,11 @@ export class Sim {
             }
             this.spoken.add(c);
             this.log("speak", `[${c}]: ${act.data}`, { agent: c, message: act.data });
-            break; // one speaker per tick
+            break;
           }
         }
       }
-      const alive = this.aliveColours();
-      if (alive.every((c) => this.spoken.has(c)) || this.meetingTimer >= MEETING_DIALOGUE_TICKS) {
+      if (this.meetingTimer >= MEETING_DIALOGUE_TICKS) {
         this.meetingPhase = 2;
         this.meetingTimer = 0;
         this.log("info", "Voting phase started...");
@@ -617,7 +684,8 @@ export class Sim {
         if (act.type === "VOTE") this.votes.set(c, act.data);
       }
       const alive = this.aliveColours();
-      if (alive.every((c) => this.votes.has(c)) || this.meetingTimer >= MEETING_VOTE_TICKS) this.endMeeting();
+      if (this.meetingTimer >= MEETING_VOTE_TICKS ||
+          (this.meetingTimer >= MEETING_VOTE_MIN_TICKS && alive.every((c) => this.votes.has(c)))) this.endMeeting();
     }
   }
 
@@ -634,7 +702,7 @@ export class Sim {
       for (const o of this.aliveColours()) {
         if (o === c) continue;
         const d = this.dist(e, this.ent(o));
-        if (d <= KILL_RANGE && d < bestD) {
+        if (d <= KILL_RANGE && d < bestD && this.canSee(e, this.ent(o))) {
           best = o;
           bestD = d;
         }
@@ -662,13 +730,13 @@ export class Sim {
     if (!this.freeplay || this.phase !== "playing" || !this.ent(c).alive) return "none";
     if (!this.night && !this.reactorCritical && this.role(c) === "IMPOSTER" && this.sabotageCd <= 0) {
       this.night = true;
-      this.log("sabotage", "Lights sabotaged!");
+      this.log("sabotage", "Lights sabotaged!", { agent: c, system: "lights" });
       return "sabotage";
     }
     if (this.night && this.near(c, LIGHTS_FIX.pos, LIGHTS_FIX.radius)) {
       this.night = false;
       this.sabotageCd = SABOTAGE_COOLDOWN;
-      this.log("fixed", `${c} fixed the lights.`);
+      this.log("fixed", `${c} fixed the lights.`, { agent: c, system: "lights" });
       return "fixed";
     }
     return this.role(c) === "IMPOSTER" ? "denied" : "none";
@@ -682,13 +750,13 @@ export class Sim {
       this.reactorTimer = REACTOR_TICKS;
       this.aiFixTimer = 0;
       this.aiReactorFix = this.rng() < 0.5; // the crew bots may or may not get there in time
-      this.log("sabotage", "REACTOR MELTDOWN in 20 seconds!");
+      this.log("sabotage", "REACTOR MELTDOWN in 20 seconds!", { agent: c, system: "reactor" });
       return "sabotage";
     }
     if (this.reactorCritical && this.near(c, REACTOR_FIX.pos, REACTOR_FIX.radius)) {
       this.reactorCritical = false;
       this.sabotageCd = SABOTAGE_COOLDOWN;
-      this.log("fixed", `${c} stabilised the reactor.`);
+      this.log("fixed", `${c} stabilised the reactor.`, { agent: c, system: "reactor" });
       return "fixed";
     }
     return this.role(c) === "IMPOSTER" ? "denied" : "none";
@@ -711,15 +779,20 @@ export class Sim {
     this.ventCd = 30;
     for (const witness of this.aliveColours()) {
       if (witness === c || this.hidden.has(witness)) continue;
-      if (this.dist(this.ent(witness), this.ent(c)) <= 200) { const agent = this.agents.get(witness); if (agent instanceof SimpleAgent) agent.witness(c, "vent"); }
+      if (this.dist(this.ent(witness), this.ent(c)) <= 200 && this.canSee(this.ent(witness), this.ent(c))) {
+        const agent = this.agents.get(witness); if (agent instanceof SimpleAgent) agent.witness(c, "vent");
+      }
     }
-    this.log("vent", `${c} ${this.hidden.has(c) ? "entered" : "left"} a vent`);
+    const { x, y } = this.ent(c);
+    this.log("vent", `${c} ${this.hidden.has(c) ? "entered" : "left"} a vent`, {
+      agent: c, action: this.hidden.has(c) ? "enter" : "exit", x, y,
+    });
     return true;
   }
 
   /** ALT while hidden: jump to another vent. */
   ventTeleport(c: Colour): boolean {
-    if (!this.hidden.has(c) || this.ventCd > 0) return false;
+    if (this.phase !== "playing" || !this.hidden.has(c) || this.ventCd > 0) return false;
     const [x, y] = choice(this.rng, this.map.ventTeleports);
     const e = this.ent(c);
     e.x = x;
@@ -728,6 +801,7 @@ export class Sim {
     // stuck in geometry where they cannot be seen but also cannot move.
     this.depenetrate(e);
     this.ventCd = 45;
+    this.log("vent", `${c} switched vents`, { agent: c, action: "teleport", x: e.x, y: e.y });
     return true;
   }
 
@@ -756,18 +830,23 @@ export class Sim {
   }
 
   taskCompleted(id: string, who: Colour | null = this.human) {
+    if (this.phase !== "playing" || !who || !this.entities.get(who)?.alive || !TASKS.some(t => t.id === id)) return;
     // Imposters have fake tasks: doing one must not count towards the crew's task win.
-    if (who && this.role(who) === "IMPOSTER") {
-      this.log("task", `Fake task done: ${id} (imposter)`, { id, fake: true });
+    if (this.role(who) === "IMPOSTER") {
+      this.log("task", `Fake task done: ${id} (imposter)`, { id, fake: true, agent: who });
       return;
     }
-    if (who) for (const witness of this.aliveColours()) {
+    if (this.completedTasks(who).has(id)) return;
+    this.completed.get(who)!.add(id);
+    for (const witness of this.aliveColours()) {
       if (witness === who || this.hidden.has(witness)) continue;
-      if (this.dist(this.ent(witness), this.ent(who)) <= 200) { const agent = this.agents.get(witness); if (agent instanceof SimpleAgent) agent.witness(who, "task"); }
+      if (this.dist(this.ent(witness), this.ent(who)) <= 200 && this.canSee(this.ent(witness), this.ent(who))) {
+        const agent = this.agents.get(witness); if (agent instanceof SimpleAgent) agent.witness(who, "task");
+      }
     }
     this.tasksDone++;
-    this.log("task", `Task complete: ${id} (${this.tasksDone}/${this.taskGoal})`, { id });
-    if (this.phase === "playing") this.checkWin();
+    this.log("task", `Task complete: ${id} (${this.tasksDone}/${this.taskGoal})`, { id, agent: who });
+    this.checkWin();
   }
 
   /** Called every playing tick when a human is in the match. */
@@ -788,12 +867,12 @@ export class Sim {
     if (aiImp && this.sabotageCd <= 0 && !this.night && !this.reactorCritical && this.rng() < 1 / 2400) {
       if (this.rng() < 0.8) {
         this.night = true;
-        this.log("sabotage", "Lights sabotaged!");
+        this.log("sabotage", "Lights sabotaged!", { agent: aiImp, system: "lights" });
       } else {
         this.reactorCritical = true;
         this.reactorTimer = REACTOR_TICKS;
         this.aiReactorFix = true;
-        this.log("sabotage", "REACTOR MELTDOWN in 20 seconds!");
+        this.log("sabotage", "REACTOR MELTDOWN in 20 seconds!", { agent: aiImp, system: "reactor" });
       }
       this.aiFixTimer = 0;
     }
@@ -806,17 +885,18 @@ export class Sim {
         this.night = false;
         this.sabotageCd = SABOTAGE_COOLDOWN;
         this.aiFixTimer = 0;
-        this.log("fixed", "The lights are back on.");
+        this.log("fixed", "The lights are back on.", { system: "lights" });
       } else if (this.reactorCritical && aiCrew && this.aiReactorFix && this.aiFixTimer > 60 * (humanCanFix ? 16 : 10)) {
         this.reactorCritical = false;
         this.sabotageCd = SABOTAGE_COOLDOWN;
         this.aiFixTimer = 0;
-        this.log("fixed", "The crew stabilised the reactor.");
+        this.log("fixed", "The crew stabilised the reactor.", { system: "reactor" });
       }
     }
   }
 
   private stepPlaying() {
+    if (this.tick % 30 === 0) this.recordPositions();
     if (this.freeplay) this.stepFreeplay();
     if (this.phase !== "playing") return;
     if (this.killCooldown > 0) this.killCooldown--;
@@ -824,10 +904,14 @@ export class Sim {
     this.ticksSinceMeeting++;
 
     for (const c of this.aliveColours()) {
+      // A previous actor may already have killed this player in the same tick.
+      if (!this.ent(c).alive) continue;
       const act = this.isHuman(c) ? this.humanAction(c) : this.agentAction(c);
-      if (act.type === "MOVE") this.applyMove(c, act.data);
+      if (this.winner) return; // A task may have completed while deciding.
+      if (act.type === "MOVE") this.applyMove(c, act.data, act.maxDistance);
       else if (act.type === "KILL") {
         if (!this.tryKill(c, act.data)) this.applyMove(c, choice(this.rng, DIRECTIONS));
+        if (this.winner) return;
       } else {
         const e = this.ent(c);
         e.vx = e.vy = 0;
@@ -842,7 +926,7 @@ export class Sim {
       const e = this.ent(c);
       const closest = TASKS.reduce((a,b) => Math.hypot(e.x-a.pos[0],e.y-a.pos[1]) < Math.hypot(e.x-b.pos[0],e.y-b.pos[1]) ? a : b);
       const room = Math.hypot(e.x-closest.pos[0],e.y-closest.pos[1]) < 250 ? closest.title : "the ship";
-      const visible = this.aliveColours().filter(o => o !== c && !this.hidden.has(o) && this.dist(e,this.ent(o)) < 200);
+      const visible = this.aliveColours().filter(o => o !== c && !this.hidden.has(o) && this.dist(e,this.ent(o)) < 200 && this.canSee(e, this.ent(o)));
       agent.observeRoom(room, visible, this.tick);
     }
     this.checkBodyDetection();
@@ -856,11 +940,12 @@ export class Sim {
 
   // ---- online multiplayer: host snapshots / guest mirror ------------------------
 
-  /** Serialisable state for guests (roles included; this is a trust-the-host casual mode). */
+  /** Full state for the relay. Participant views are filtered before delivery. */
   snapshot(): Snapshot {
     return {
       tick: this.tick, phase: this.phase, winner: this.winner, imposter: this.imposter,
       colours: this.allColours,
+      humans: [...this.humans], spoken: [...this.spoken], taskGoal: this.taskGoal,
       ents: this.allColours.map((c) => {
         const e = this.ent(c);
         return [c, Math.round(e.x), Math.round(e.y), e.alive ? 1 : 0, e.facing, e.frame.up, e.frame.down, e.frame.left, e.frame.right, e.moving ? 1 : 0] as SnapEnt;
@@ -879,6 +964,10 @@ export class Sim {
   applySnapshot(s: Snapshot) {
     this.allColours = s.colours;
     this.imposter = s.imposter;
+    this.humans.clear();
+    for (const c of s.humans) this.humans.add(c);
+    this.spoken = new Set(s.spoken);
+    this.mirroredTaskGoal = s.taskGoal;
     for (const c of [...this.entities.keys()]) if (!s.colours.includes(c)) { this.entities.delete(c); this.agents.delete(c); }
     for (const row of s.ents) {
       const [c, x, y, alive, facing, fu, fd, fl, fr, moving] = row;

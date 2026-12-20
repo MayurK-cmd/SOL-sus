@@ -1,0 +1,49 @@
+# Weekly dependency updates, grouped so they arrive as a few reviewable PRs instead of dozens.
+# Security updates are opened separately and immediately (enable "Dependabot security updates"
+# in Settings -> Code security).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    commit-message:
+      prefix: "deps"
+    groups:
+      # patch + minor for everything; majors (Next, web3.js, React) stay individual PRs to review
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: cargo
+    directory: /contracts/solsus-solana
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    labels: [dependencies, program]
+    commit-message:
+      prefix: "deps(program)"
+    # Anchor and the MagicBlock / session-key SDKs are pinned on purpose (program ABI and account
+    # layouts): bump them by hand, together, with the encoding tests.
+    ignore:
+      - dependency-name: "anchor-*"
+      - dependency-name: "ephemeral-rollups-sdk"
+      - dependency-name: "session-keys"
+    groups:
+      cargo-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    labels: [dependencies, ci]
+    commit-message:
+      prefix: "ci"
+    groups:
+      actions:
+        patterns: ["*"]

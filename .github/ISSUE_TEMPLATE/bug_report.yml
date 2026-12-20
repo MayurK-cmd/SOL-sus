@@ -1,0 +1,53 @@
+name: Bug report
+description: Something in the game, betting page or program does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! **Security problems** (funds at risk, bypassing a check, leaked keys) go
+        through a private report instead: see the Security tab.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Game / spectator match (/watch)
+        - Online multiplayer (/online)
+        - Betting (/bet)
+        - Agent tokens (/trade)
+        - Solana program
+        - Server / on-chain writer
+        - Build, CI or deployment
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: And what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open /bet with Phantom on devnet
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: >
+        Browser and wallet, game id or transaction signature, console or server logs. Never paste a
+        private key or seed phrase.
+      render: text
+  - type: input
+    id: commit
+    attributes:
+      label: Commit or deployment
+      placeholder: e.g. master @ abc1234, or the live site
