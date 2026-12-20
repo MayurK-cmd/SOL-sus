@@ -60,7 +60,8 @@ async function send(conn: Connection, ix: TransactionInstruction): Promise<strin
   tx.recentBlockhash = blockhash;
   tx.sign(k);
   const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: false });
-  await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
+  const confirmation = await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
+  if (confirmation.value.err) throw new Error(`Solana transaction ${sig} failed: ${JSON.stringify(confirmation.value.err)}`);
   return sig;
 }
 const ix = (keys: ReturnType<typeof meta>[], data: Buffer) => new TransactionInstruction({ programId: PROGRAM_ID, keys, data });

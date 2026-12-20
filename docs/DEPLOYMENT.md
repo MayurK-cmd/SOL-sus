@@ -1,14 +1,52 @@
 # Deployment
 
-The project is two parts: the **Anchor program** in `contracts/solsus-solana` (Rust) and
+> **The live prediction flow is experimental.** Its new market instructions have
+> not been tested against a Solana validator or audited. Do not use real funds until
+> deployment and recovery tests, including refunds and RPC failures, have passed.
+> The legacy `CHAIN_WRITER` integration is separate and should remain disabled.
+
+The multiplayer server can optionally create one base-layer YES/NO market per live
+match ("Will the crew win?") and resolve it using the server's game result. This is
+a trusted server attestation, not independent verification. Configure its process:
+
+```text
+LIVE_MARKETS=1
+SOLANA_RPC_URL=https://api.devnet.solana.com
+SOLANA_KEYPAIR_PATH=/secure/path/match-authority.json
+NEXT_PUBLIC_SOLSUS_PROGRAM_ID=<deployed-program-id>
+```
+
+Build the web app with the same `NEXT_PUBLIC_SOLSUS_PROGRAM_ID` and a
+`NEXT_PUBLIC_SOLANA_RPC_URL` pointing at the same cluster. The authority pays to
+create markets and submit outcomes; protect and fund its keypair. The server waits
+for the on-chain 60-second betting cutoff before advancing a match. If the market
+cannot be created or read, the match waits and retries. If it is not resolved before
+the 24-hour refund deadline, participants can reclaim their stakes. A resolved
+market with no winning-side stakes also refunds. Positions and SOL remain on the
+Solana base layer; this flow does not delegate financial accounts to MagicBlock.
+
+Keep the server clock synchronized. Room checkpoints are still subject to the
+existing recovery and expiration policy; the on-chain refund deadline is the
+fallback if a match cannot be recovered. Test server restarts, lost RPC responses,
+stake accounting, duplicate claims, and transaction confirmation on a validator
+before enabling the feature for users. Legacy market creation and betting are
+disabled in the new program; existing legacy claims remain available.
+
+The spectator lobby keeps recent match IDs in browser local storage so users can
+return to claims after a match. This history is device-local and can be lost if
+browser storage is cleared; it is not an on-chain position index. Preserve the
+match ID and authority address for recovery until a durable index is provided.
+
+The project is two parts: the **Anchor program** in `contracts` (Rust) and
 the **Next.js app** at the repo root (game, betting UI, multiplayer, trading UI, on-chain writer).
 
 ## 1. Program (Solana devnet)
 ```bash
-cd contracts/solsus-solana
+cd contracts
 anchor build && anchor deploy --provider.cluster devnet
 ```
-Put the printed program id in `declare_id!` (`lib.rs`) and in `.env.local` as `NEXT_PUBLIC_SOLSUS_PROGRAM_ID`.
+Before building, use the program keypair's public key in `declare_id!` (`contracts/src/lib.rs`),
+`contracts/Anchor.toml`, and `NEXT_PUBLIC_SOLSUS_PROGRAM_ID`. Rebuild after any ID change.
 
 ## 2. Web app
 ```bash

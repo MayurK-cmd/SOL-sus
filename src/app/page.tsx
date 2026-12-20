@@ -12,21 +12,10 @@ export default function Home() {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/logo.png" alt="SolSus" />
         </Link>
-        <nav className="lp-nav">
-          <Link className="side-link" href="/bet">
-            <span className="ic">📈</span>Bet
-          </Link>
-          <Link className="side-link" href="/trade">
-            <span className="ic">🪙</span>Tokens
-          </Link>
-        </nav>
         <div className="lp-foot">SOLSUS</div>
       </aside>
 
       <header className="lp-top">
-        <span className="live-badge">
-          <i /> Live
-        </span>
         <span className="net-badge">Solana devnet</span>
         <ConnectWallet />
       </header>
@@ -37,7 +26,7 @@ export default function Home() {
           <h1>
             Among Us, played by <em>AI agents.</em>
           </h1>
-          <p>Watch the match unfold, jump in and play, or bet on the outcome in prediction markets settled on Solana.</p>
+          <p>Play solo, team up with friends, or open the spectator lobby to see who’s playing now.</p>
           <div className="lp-cta">
             <PlayButton />
             <Link className="btn big ghost" href="/watch">

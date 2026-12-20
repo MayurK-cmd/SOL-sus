@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type WebSocket from "ws";
 import type { MapData, SimEvent, Snapshot } from "../src/engine/sim";
-import type { Colour } from "../src/engine/constants";
+import { FPS, type Colour } from "../src/engine/constants";
+import type { LiveMatch } from "../src/net/room";
 import { playerEvent } from "../src/engine/public-events";
 import { Match, type MatchRecord } from "./match";
+import { LiveMarkets } from "./live-markets";
 
 export const PUBLIC_MATCH = "spectate";
 export const GRACE_MS = 90_000;
@@ -22,12 +24,14 @@ export interface SavedRoom {
   host: number;
   nextId: number;
   game?: MatchRecord;
+  listed?: boolean;
   savedAt: number;
 }
 
 export class Peer {
   room?: GameRoom;
   seat?: Seat;
+  matchOnly = false;
   alive = true;
   cursor = 0;
   constructor(readonly socket: WebSocket) {}
@@ -48,22 +52,28 @@ export class GameRoom {
   private game?: Match;
   private finalSent = false;
   private lastBroadcast = 0;
-  private watchExpiry = 0;
+  private listed = false;
+  private marketReady = false;
+  private marketDone = false;
+  private marketBusy = false;
+  private marketRetryAt = 0;
+  private marketHeartbeatAt = 0;
 
   constructor(readonly code: string, readonly maxPlayers: number, private map: MapData,
-              private persist: (room: GameRoom) => void, private remove: (room: GameRoom) => void) {}
+              private persist: (room: GameRoom) => void, private remove: (room: GameRoom) => void,
+              private markets?: LiveMarkets) {}
 
   restore(saved: SavedRoom) {
     this.host = saved.host;
     this.nextId = saved.nextId;
-    this.watchExpiry = saved.savedAt + GRACE_MS;
+    this.listed = saved.listed === true || this.code === PUBLIC_MATCH;
     for (const seat of saved.seats) {
       seat.expires ||= saved.savedAt + GRACE_MS;
       this.seats.set(seat.id, seat);
     }
     if (saved.game) {
       this.game = Match.restore(this.map, saved.game);
-      this.finalSent = this.game.sim.phase === "over";
+      this.finalSent = this.game.sim.phase === "over" && !this.markets;
       this.lastBroadcast = this.game.record.steps;
     }
   }
@@ -72,7 +82,7 @@ export class GameRoom {
     return {
       code: this.code, maxPlayers: this.maxPlayers, host: this.host, nextId: this.nextId,
       seats: [...this.seats.values()].map(({ id, name, token, expires }) => ({ id, name, token, expires })),
-      game: this.game?.save(), savedAt: Date.now(),
+      game: this.game?.save(), listed: this.listed, savedAt: Date.now(),
     };
   }
 
@@ -121,24 +131,45 @@ export class GameRoom {
     const players = [...this.seats.values()].map(s => ({
       id: s.id, host: s.id === this.host, name: s.name, connected: !!s.peer,
     }));
-    for (const p of this.audience()) p.send({ t: "lobby", players, maxPlayers: this.maxPlayers, started: !!this.game });
+    for (const p of this.audience()) {
+      if (!p.matchOnly) p.send({ t: "lobby", players, maxPlayers: this.maxPlayers, started: !!this.game });
+    }
   }
 
-  watch(peer: Peer, next: boolean) {
+  /** The public directory describes one round, never its invite code or player names. */
+  liveMatch(): LiveMatch | undefined {
+    if (!this.game || !this.listed) return;
+    const { sim, record } = this.game;
+    if (sim.phase === "over") return;
+    return {
+      matchId: record.id, phase: sim.phase, humans: sim.humans.size,
+      alive: sim.aliveColours().length, total: sim.allColours.length,
+      seconds: sim.phase === "pregame" ? Math.ceil((sim.preGameTicks - sim.preGameTimer) / FPS) : Math.floor(sim.tick / FPS),
+    };
+  }
+
+  watch(peer: Peer, matchOnly: boolean) {
     peer.room = this;
+    peer.matchOnly = matchOnly;
     this.watchers.add(peer);
-    this.watchExpiry = 0;
-    if (this.code === PUBLIC_MATCH && (!this.game || (next && this.game.sim.phase === "over"))) {
-      this.start(true);
-    } else if (this.game) this.initial(peer, this.game);
+    if (this.game) this.initial(peer, this.game);
     else this.lobby();
   }
 
-  private start(llm: boolean) {
+  startAI() {
+    if (this.code === PUBLIC_MATCH && !this.game) this.start(true, true);
+  }
+
+  private start(llm: boolean, listed: boolean) {
     // The server locks and assigns the same roster synchronously, even when
     // a join crossed the host's Start click in flight.
     this.game = Match.create(this.map, [...this.seats.keys()], llm);
+    this.listed = listed;
     this.finalSent = false;
+    this.marketReady = false;
+    this.marketDone = false;
+    this.marketBusy = false;
+    this.marketRetryAt = 0;
     this.lastBroadcast = 0;
     this.persist(this);
     if (this.seats.size) this.lobby();
@@ -149,7 +180,7 @@ export class GameRoom {
     const { id: matchId, assign } = game.record;
     const c = p.seat && assign[p.seat.id];
     p.cursor = 0;
-    p.send({ t: "bcast", kind: "start", matchId, assign, room: this.code,
+    p.send({ t: "bcast", kind: "start", matchId, assign, marketAuthority: this.markets?.signer.publicKey.toBase58(), room: p.matchOnly ? undefined : this.code,
       done: c ? [...game.sim.completedTasks(c)] : [], hasGasCan: !!c && game.gas.has(c) });
     this.publish(p, game, game.sim.snapshot(), true);
   }
@@ -158,9 +189,8 @@ export class GameRoom {
     const { sim, record } = game;
     const over = sim.phase === "over";
     const c = p.seat ? record.assign[p.seat.id] : null;
-    const publicGame = this.code === PUBLIC_MATCH;
-    const privateView = !publicGame && !over && c !== sim.imposter && snapshot.ejected !== sim.imposter;
-    const replace = !p.seat && !publicGame && over;
+    const privateView = !over && c !== sim.imposter && snapshot.ejected !== sim.imposter;
+    const replace = !p.seat && over;
     if (over && !p.seat) p.send({ t: "bcast", kind: "track", track: sim.track });
     // Never skip the final state. A congested socket can skip intermediate
     // positions, but gets all reliable events in order.
@@ -175,7 +205,7 @@ export class GameRoom {
     }
     let ev: SimEvent[] = sim.eventsSince(replace ? 0 : p.cursor);
     p.cursor = sim.fullLog.length;
-    if (ev.length && !publicGame && !replace) {
+    if (ev.length && !replace) {
       ev = ev.map(e => playerEvent(e, c)).filter((e): e is SimEvent => !!e);
     }
     if (ev.length) p.send({ t: "bcast", kind: "ev", history: initial || replace, replace, ev });
@@ -190,7 +220,7 @@ export class GameRoom {
     }
     const game = this.game;
     if (!game) {
-      if (m.t === "start" && seat.id === this.host) this.start(m.llm === true);
+      if (m.t === "start" && seat.id === this.host) this.start(m.llm === true, m.listed === true);
       return;
     }
     if (m.matchId && m.matchId !== game.record.id) return;
@@ -217,7 +247,7 @@ export class GameRoom {
   disconnect(p: Peer, leave = false) {
     p.room = undefined;
     if (this.watchers.delete(p)) {
-      if (!this.watchers.size) this.watchExpiry = Date.now() + GRACE_MS;
+      p.matchOnly = false;
       return;
     }
     const seat = p.seat;
@@ -238,7 +268,7 @@ export class GameRoom {
 
   expire(now: number) {
     if (this.code === PUBLIC_MATCH) {
-      if (this.watchExpiry && now >= this.watchExpiry) this.remove(this);
+      if (this.finalSent) this.remove(this);
       return;
     }
     let changed = false;
@@ -265,14 +295,50 @@ export class GameRoom {
   advance(ticks: number) {
     const game = this.game;
     if (!game || this.finalSent) return;
+    if (this.markets && (!this.marketReady || (game.sim.phase === "over" && !this.marketDone))) {
+      if (Date.now() >= this.marketHeartbeatAt) {
+        for (const p of this.audience()) p.send({ t: "bcast", kind: "market_wait" });
+        this.marketHeartbeatAt = Date.now() + 2000;
+      }
+      if (!this.marketBusy && Date.now() >= this.marketRetryAt) {
+        this.marketBusy = true;
+        const markets = this.markets;
+        void (async () => {
+          const id = game.record.id;
+          let market = await markets.read(id);
+          if (!market && game.record.steps === 0) {
+            const now = Math.floor(Date.now() / 1000);
+            market = await markets.create(id, now + 60, now + 86400);
+          }
+          if (!market) throw new Error("Cannot create a market after the match has started");
+          const blockTime = await markets.connection.getBlockTime(await markets.connection.getSlot("confirmed"));
+          // Leave a margin after the confirmed cluster timestamp reaches the
+          // cutoff before any gameplay or outcome can be revealed.
+          if (blockTime === null || blockTime < market.closesAt + 5) return;
+          this.marketReady = true;
+          if (game.sim.phase === "over") {
+            if (!game.sim.winner) throw new Error("Finished match has no winner");
+            if (blockTime < market.refundAt) await markets.resolve(id, game.sim.winner === "CREW");
+            this.marketDone = true;
+          }
+        })().catch(e => console.error("Live market processing failed", game.record.id, e)).finally(() => {
+          this.marketBusy = false;
+          this.marketRetryAt = Date.now() + 3000;
+        });
+      }
+      return;
+    }
     for (let i = 0; i < ticks; i++) game.step();
     const ended = game.sim.phase === "over";
+    if (ended && this.markets && !this.marketDone) { this.persist(this); return; }
     if (!ended && game.record.steps - this.lastBroadcast < 3) return;
     this.lastBroadcast = game.record.steps;
     const snap = game.sim.snapshot();
     for (const p of this.audience()) this.publish(p, game, snap);
     if (ended) {
       this.finalSent = true;
+      // A public link grants access to this round only. Invite links follow the room.
+      for (const p of this.watchers) if (p.matchOnly) this.disconnect(p);
       this.persist(this);
     }
   }

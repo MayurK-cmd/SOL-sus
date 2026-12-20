@@ -1,6 +1,14 @@
 // One socket per connection attempt. Local close cancels pending operations silently
 // while an unexpected close notifies subscribers so they can restore their seat.
 export interface LobbyPlayer { id: number; name: string; host: boolean; connected: boolean }
+export interface LiveMatch {
+  matchId: string;
+  phase: Exclude<import("../engine/sim").Phase, "over">;
+  humans: number;
+  alive: number;
+  total: number;
+  seconds: number;
+}
 export type RoomMsg = { t: string; from?: number; [k: string]: any };
 
 export const MP_URL =

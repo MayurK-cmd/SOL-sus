@@ -4,13 +4,13 @@ import { Room } from "./room";
 export type WatchStatus = "connecting" | "waiting" | "live" | "reconnecting" | "unavailable";
 
 interface Listener {
-  onMatch(sim: Sim, matchId: string): void;
+  onMatch(sim: Sim, matchId: string, marketAuthority?: string): void;
   onEvents(sim: Sim, events: SimEvent[], history: boolean): void;
   onStatus(state: WatchStatus, reason?: string): void;
 }
 
 /** One connection owns the current match, even while the user pauses the display. */
-export function watchLive(map: MapData, room: string | undefined, listener: Listener) {
+export function watchLive(map: MapData, target: { room?: string; match?: string }, listener: Listener) {
   let connection: Room | null = null;
   let retry: number | undefined;
   let attempts = 0;
@@ -19,6 +19,7 @@ export function watchLive(map: MapData, room: string | undefined, listener: List
   let lastCheck = performance.now();
   let current: Sim | null = null;
   let matchId = "";
+  let marketAuthority: string | undefined;
   let awaitingStart = false;
   let closed = false;
 
@@ -67,11 +68,14 @@ export function watchLive(map: MapData, room: string | undefined, listener: List
       if (m.t !== "bcast") return;
       if (m.kind === "start") {
         matchId = m.matchId;
+        marketAuthority = typeof m.marketAuthority === "string" ? m.marketAuthority : undefined;
         current = new Sim(map);
         current.mirror = true;
         current.eventLog.length = current.fullLog.length = 0;
         awaitingStart = true;
         lastSnapshot = performance.now();
+      } else if (current && m.kind === "market_wait") {
+        lastSnapshot = lastPacket;
       } else if (current && m.kind === "track") {
         current.track = m.track;
       } else if (current && m.kind === "snap") {
@@ -83,16 +87,18 @@ export function watchLive(map: MapData, room: string | undefined, listener: List
         if (awaitingStart) {
           awaitingStart = false;
           listener.onStatus("live");
-          listener.onMatch(current, matchId);
+          listener.onMatch(current, matchId, marketAuthority);
         }
       } else if (current && m.kind === "ev") {
         if (m.replace) current.eventLog.length = current.fullLog.length = 0;
         current.ingestEvents(m.ev);
         listener.onEvents(current, m.ev, !!m.history);
+        // Public links end with this round. Keep its results available offline.
+        if (target.match && current.phase === "over" && m.replace) disconnect();
       }
     });
     lastPacket = lastSnapshot = performance.now();
-    socket.send({ t: "watch", room });
+    socket.send({ t: "watch", room: target.room, matchId: target.match });
   }
 
   const watchdog = window.setInterval(() => {
@@ -107,12 +113,7 @@ export function watchLive(map: MapData, room: string | undefined, listener: List
   void connect();
   return {
     resume() {
-      if (current && !awaitingStart) listener.onMatch(current, matchId);
-    },
-    next() {
-      if (room || current?.phase !== "over" || !connection) return;
-      lastSnapshot = performance.now();
-      connection.send({ t: "watch", next: true });
+      if (current && !awaitingStart) listener.onMatch(current, matchId, marketAuthority);
     },
     close() {
       closed = true;

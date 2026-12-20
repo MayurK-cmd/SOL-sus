@@ -238,7 +238,7 @@ export class Sim {
       this.sabotageCd = SABOTAGE_COOLDOWN;
       this.meetingCooldown = MEETING_BUTTON_COOLDOWN;
     }
-    this.log("start", `Match started — ${this.allColours.length} agents`);
+    this.log("start", `${this.phase === "pregame" ? "Countdown started" : "Match started"} — ${this.allColours.length} agents`);
     this.log("info", `Imposter: ${this.imposter}`);
   }
 
@@ -620,7 +620,7 @@ export class Sim {
       this.preGameTimer++;
       if (this.preGameTimer >= this.preGameTicks) {
         this.phase = "playing";
-        this.log("trading_locked", "TRADING LOCKED — GAME STARTING!");
+        this.log("trading_locked", "Countdown over. Match underway!");
       }
       return;
     }

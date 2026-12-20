@@ -64,7 +64,7 @@ export default function Betting() {
       setStatus(
         live.length
           ? { text: `${live.length} live markets · last updated ${new Date().toLocaleTimeString()}`, color: "green" }
-          : { text: "No markets on-chain yet — start a game or create the first market below", color: "red" },
+          : { text: "No markets on-chain yet", color: "" },
       );
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -212,7 +212,7 @@ export default function Betting() {
         <div className={"dot " + status.color} />
         <span>{status.text}</span>
         <Link href="/watch" style={{ marginLeft: "auto" }}>
-          Watch a match →
+          Spectator lobby →
         </Link>
       </div>
 
@@ -236,8 +236,8 @@ export default function Betting() {
           <span className="market-status open">Community</span>
         </div>
         <p style={{ fontSize: 13, color: "#aaa", margin: "8px 0" }}>
-          Auto-generated game markets appear below automatically. You can also create your own —
-          game id defaults to the latest game, index to the next free slot. You can edit or delete
+          For predictions on a live match, check its Predictions tab while spectating. For a new community market,
+          the game ID defaults to the latest on-chain game and the index to the next free slot. You can edit or delete
           your market any time before the first bet lands.
         </p>
         <input
@@ -282,7 +282,7 @@ export default function Betting() {
         {!list.length && (
           <div className="empty-state">
             <h3>{publicKey ? "No live markets found" : "Connect a wallet to begin"}</h3>
-            <p>Live on-chain markets will appear here once a game is running — or create one above.</p>
+            <p>Markets will appear here when they’re created on-chain.</p>
           </div>
         )}
         {list.map((m) => {
