@@ -4,6 +4,23 @@ import {Sim} from "../src/engine/sim";
 import {LlmBrain, type LlmMode} from "../src/engine/llm";
 const map=JSON.parse(readFileSync(new URL("../public/data/map.json",import.meta.url),"utf8"));
 async function main(){
+ // A response 1.7 seconds into an alert still has time to reach its speaker.
+ for (const mode of ["lite", "full"] as const) {
+  const s = new Sim(map, { seed: 2, preGameTicks: 0 });
+  s.startMeeting("Red");
+  let unblock!: () => void;
+  const delayed = new Promise<void>(resolve => { unblock = resolve; });
+  const brain = new LlmBrain(mode, async (_url,init) => {
+   const { intents } = JSON.parse(String(init?.body)) as { intents: { speaker: string }[] };
+   await delayed;
+   return Response.json({ lines: Object.fromEntries(intents.map(i => [i.speaker,"The corridor was quiet."])) });
+  });
+  for (let i = 0; i < 102; i++) { brain.tick(s); s.step(); }
+  unblock();
+  await new Promise<void>(resolve => setTimeout(resolve, 0));
+  for (let i = 0; i < 100; i++) { brain.tick(s); s.step(); }
+  assert.equal(s.dialogueMessages[0]?.text, "The corridor was quiet.", mode + " accepted a delayed response before speech");
+ }
  for(const mode of ["off","lite","full"] as LlmMode[]){
   let calls=0;const send: typeof fetch=async (_url,init)=>{calls++;const b=JSON.parse(String(init?.body));assert(!JSON.stringify(b).includes('"role"'));return Response.json({lines:Object.fromEntries(b.intents.map((i:{speaker:string;line:string})=>[i.speaker,i.line]))});};
   const s=new Sim(map,{seed:1,preGameTicks:0});const brain=new LlmBrain(mode,send);let phase="";

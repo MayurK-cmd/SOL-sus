@@ -26,7 +26,6 @@ export const TASKS: TaskDef[] = [
 ];
 export const GAS_CAN_POS: [number, number] = [3056, 2443];
 export const GAS_CAN_RADIUS = 50;
-export const CAFE_COMP: { pos: [number, number]; radius: number } = { pos: [3060, 385], radius: 200 };
 export const SECURITY_MONITOR = { pos: [1756, 1062] as [number, number], radius: 170 };
 export const ADMIN_MAP = { pos: [3820, 1806] as [number, number], radius: 85 };
 export const LIGHTS_FIX: { pos: [number, number]; radius: number } = { pos: [2472, 1721], radius: 50 };
@@ -40,14 +39,12 @@ const W3 = WIDTH / 3;
 const CLOSE: Rect = [WIDTH / 1.5 + 80, 40, 65, 65];
 const T = "Tasks/";
 
-export type Overlay = TaskId | "cafe" | "security" | "admin" | "nogas";
+export type Overlay = TaskId | "security" | "admin" | "nogas";
 
 export interface TaskHooks {
   sfx(n: SoundName): void;
   stop(n: SoundName): void;
   complete(id: TaskId): void;
-  /** Cafeteria computer: toggles the player's role. */
-  toggleRole(): void;
 }
 
 export class TaskUI {
@@ -64,7 +61,6 @@ export class TaskUI {
     divertDone: false,
     alignStep: 0,
     fuelLevel: 310,
-    cafeChecked: false,
   };
   private ast = this.freshAsteroids();
   private keys = new Set<string>();
@@ -105,7 +101,18 @@ export class TaskUI {
     }
     return true;
   }
-  openOverlay(o: "cafe" | "security" | "admin") {
+  /** Restore acknowledged progress after reconnect or a rejected completion. */
+  restore(done: TaskId[], hasGasCan: boolean) {
+    if (this.open) this.close();
+    this.keys.clear();
+    this.done = new Set(done);
+    this.hasGasCan = hasGasCan;
+    this.s.stabilizeDone = this.done.has("stabilize");
+    this.s.garbageDone = this.done.has("garbage");
+    this.s.wifiDone = this.done.has("wifi");
+    this.s.divertDone = this.done.has("divert");
+  }
+  openOverlay(o: "security" | "admin") {
     this.active = o;
     this.hooks.sfx("selected");
   }
@@ -193,13 +200,6 @@ export class TaskUI {
           }
         }
         break;
-      case "cafe":
-        if (hit([W3 + 110, 200, 189, 191], x, y)) {
-          s.cafeChecked = !s.cafeChecked;
-          this.hooks.toggleRole();
-          this.hooks.sfx("swap");
-        }
-        break;
       default:
     }
     void a;
@@ -227,8 +227,8 @@ export class TaskUI {
       }
       const img = a.images[`${T}Clear Asteroids/asteroid${t.imgIdx[i]}.png`];
       const laser = a.images[`${T}Clear Asteroids/laser.png`];
-      if (t.firing && img && laser) {
-        const per = img.naturalWidth / 2 + laser.naturalWidth / 2;
+      if (t.firing) {
+        const per = ((img?.naturalWidth ?? 100) + (laser?.naturalWidth ?? 10)) / 2;
         if (Math.hypot(t.ax[i] - t.bx + 50, t.ay[i] - t.by + 27) <= per) {
           t.firing = false;
           t.by = t.shipY;
@@ -263,6 +263,13 @@ export class TaskUI {
     const im = (k: string) => a.images[T + k];
     const blit = (img: HTMLImageElement | undefined, x: number, y: number, w?: number, h?: number) => {
       if (img) ctx.drawImage(img, x, y, w ?? img.naturalWidth, h ?? img.naturalHeight);
+      else if (w && h) {
+        // Keep missing controls visible and tappable even without their artwork.
+        ctx.fillStyle = "#46718c";
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeStyle = "#fff";
+        ctx.strokeRect(x, y, w, h);
+      }
     };
     const s = this.s;
 
@@ -276,8 +283,14 @@ export class TaskUI {
     if (o === "asteroids") {
       const t = this.ast;
       blit(im("Clear Asteroids/space3.png"), 0, 0, WIDTH, HEIGHT);
-      for (let i = 0; i < 10; i++) blit(im(`Clear Asteroids/asteroid${t.imgIdx[i]}.png`), t.ax[i], t.ay[i]);
-      if (t.firing) blit(im("Clear Asteroids/laser.png"), t.bx + 15, t.by + 10);
+      for (let i = 0; i < 10; i++) {
+        const rock = im(`Clear Asteroids/asteroid${t.imgIdx[i]}.png`);
+        blit(rock, t.ax[i], t.ay[i], rock?.naturalWidth ?? 100, rock?.naturalHeight ?? 100);
+      }
+      if (t.firing) {
+        const laser = im("Clear Asteroids/laser.png");
+        blit(laser, t.bx + 15, t.by + 10, laser?.naturalWidth ?? 10, laser?.naturalHeight ?? 22);
+      }
       const ship = t.dx < 0 ? "starship3.png" : t.dx > 0 ? "starship2.png" : "starship.png";
       blit(im(`Clear Asteroids/${ship}`), t.shipX, t.shipY, 96, 96);
       blit(im("Clear Asteroids/score_box.png"), WIDTH / 2.5, 10, 250, 60); // show_score(WIDTH / 2.5, 10)
@@ -378,11 +391,6 @@ export class TaskUI {
         close(WIDTH / 1.5 - 10, 70, "Fuel Engines/close.PNG");
         break;
       }
-      case "cafe":
-        blit(im("Become Imposter/cafe_computer_base.png"), W3 - 50, 70);
-        if (s.cafeChecked) blit(im("Become Imposter/check.png"), W3 + 110, 200);
-        close(CLOSE[0], CLOSE[1], "Become Imposter/close.PNG");
-        break;
       default:
     }
   }

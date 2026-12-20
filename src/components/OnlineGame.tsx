@@ -1,40 +1,62 @@
 "use client";
 
-// Online multiplayer (port of game/server.py + game/server_voice.py).
-// Host-authoritative: the host's browser runs the Sim (AI fills the remaining colours),
-// guests send inputs/actions and render 20 Hz snapshots. Voice is a WebRTC mesh.
+// All seats, including the host, render the server's simulation. Only the local
+// minigame and input handlers run here, so suspending a tab cannot pause a room.
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Assets, Audio_, loadAssets } from "~/engine/assets";
 import { COLOURS, Colour, DT, HEIGHT, WIDTH } from "~/engine/constants";
+import { BUILD_LLM_MODE } from "~/engine/llm-mode.generated";
 import { HitRegion, render } from "~/engine/render";
 import { HumanInput, Sim, SimEvent, Snapshot } from "~/engine/sim";
-import { ADMIN_MAP, CAFE_COMP, GAS_CAN_POS, GAS_CAN_RADIUS, SECURITY_MONITOR, TASKS, TaskUI } from "~/engine/tasks";
-import { shuffle, mulberry32 } from "~/engine/rng";
+import { ADMIN_MAP, GAS_CAN_POS, GAS_CAN_RADIUS, SECURITY_MONITOR, TASKS, TaskUI } from "~/engine/tasks";
 import { LobbyPlayer, Room, RoomMsg } from "~/net/room";
-import { useAgentBrain } from "~/engine/llm";
 import { VoiceMesh } from "~/net/voice";
+import TouchControls from "./TouchControls";
 
 const near = (e: { x: number; y: number }, p: [number, number], r: number) => Math.hypot(e.x - p[0], e.y - p[1]) <= r;
 type Stage = "menu" | "lobby" | "playing";
-type Act = "vent" | "emergency" | "lights" | "reactor" | "tp";
+type Act = "vent" | "emergency" | "lights" | "reactor" | "tp" | "gas";
+type Seat = { t: "resume"; room: string; token: string };
+type Request = Seat | { t: "create"; name: string; maxPlayers: number } | { t: "join"; name: string; room: string };
+
+const SEAT_KEY = "solsus.online.seat";
+const diagnostics = process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_GAME_TEST === "1";
+type DebugWindow = Window & { __game?: { sim: Sim; tasks: TaskUI | null; matchId: string }; __voice?: VoiceMesh };
+function loadSeat(): Seat | null {
+  try {
+    const s = JSON.parse(sessionStorage.getItem(SEAT_KEY) ?? "null");
+    if (typeof s?.room === "string" && typeof s.token === "string") return { t: "resume", room: s.room, token: s.token };
+  } catch { /* Storage can be unavailable in private browsing. */ }
+  return null;
+}
+function saveSeat(s: Seat | null) {
+  try {
+    if (s) sessionStorage.setItem(SEAT_KEY, JSON.stringify(s));
+    else sessionStorage.removeItem(SEAT_KEY);
+  } catch { /* Automatic retries in this page still use the in-memory seat. */ }
+}
 
 export default function OnlineGame() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [ready, setReady] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [progress, setProgress] = useState<[number, number]>([0, 1]);
   const [stage, setStage] = useState<Stage>("menu");
+  const [over, setOver] = useState(false);
   const [name, setName] = useState("Crewmate");
   const [joinCode, setJoinCode] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState("");
+  const [request, setRequest] = useState<Request | null>(null);
   const [maxPlayers, setMaxPlayers] = useState(10);
   const [llmEnabled, setLlmEnabled] = useState(false);
-  const brain = useAgentBrain();
   const [players, setPlayers] = useState<LobbyPlayer[]>([]);
   const [code, setCode] = useState("");
   const [isHost, setIsHost] = useState(false);
   const [log, setLog] = useState<SimEvent[]>([]);
   const [voiceOn, setVoiceOn] = useState(false);
+  const [voiceBusy, setVoiceBusy] = useState(false);
   const [voiceMuted, setVoiceMuted] = useState(false);
   const [voicePeers, setVoicePeers] = useState(0);
 
@@ -45,327 +67,418 @@ export default function OnlineGame() {
   const sim = useRef<Sim | null>(null);
   const tasks = useRef<TaskUI | null>(null);
   const me = useRef<Colour>("Red");
-  const colourOf = useRef(new Map<number, Colour>()); // host: peer id -> colour
-  const doneTasks = useRef(new Set<string>()); // host: "colour:task" already credited
+  const matchId = useRef<string>("");
   const hits = useRef<HitRegion[]>([]);
   const keys = useRef(new Set<string>());
   const showMap = useRef(false);
-  const lobby = useRef<LobbyPlayer[]>([]);
+  const peers = useRef<number[]>([]);
 
-  // ---- assets -----------------------------------------------------------------
   useEffect(() => {
     let dead = false;
-    (async () => {
-      try {
-        await new FontFace("RubikXB", "url(/assets/fonts/Rubik-ExtraBold.ttf)").load().then((f) => document.fonts.add(f)).catch(() => {});
-        const a = await loadAssets((d, t) => !dead && setProgress([d, t]));
-        if (dead) return;
-        assets.current = a;
-        audio.current = new Audio_();
-        setReady(true);
-      } catch (e) {
-        if (!dead) setError(e instanceof Error ? e.message : String(e));
-      }
-    })();
-    return () => {
-      dead = true;
-      audio.current?.stopAll();
-      voice.current?.stop();
-      room.current?.close();
-    };
+    setError(null);
+    setProgress([0, 1]);
+    void document.fonts.load('16px "RubikXB"').catch(() => {});
+    loadAssets((d, t) => !dead && setProgress([d, t])).then((a) => {
+      if (dead) return;
+      assets.current = a;
+      audio.current = new Audio_();
+      setRequest(loadSeat());
+      setReady(true);
+    }).catch(() => {
+      if (!dead) setError("Some game files could not be loaded. Check your connection and try again.");
+    });
+    return () => { dead = true; audio.current?.stopAll(); };
+  }, [loadAttempt]);
+
+  const stopVoice = useCallback(() => {
+    voice.current?.stop();
+    voice.current = null;
+    if (diagnostics) delete (window as DebugWindow).__voice;
+    setVoiceOn(false);
+    setVoiceMuted(false);
+    setVoicePeers(0);
+    setVoiceBusy(false);
   }, []);
 
-  // ---- sim construction ---------------------------------------------------------
+  const clearMatch = useCallback(() => {
+    audio.current?.stopAll();
+    if (diagnostics) delete (window as DebugWindow).__game;
+    sim.current = null;
+    tasks.current = null;
+    matchId.current = "";
+    hits.current = [];
+    keys.current.clear();
+    showMap.current = false;
+    setLog([]);
+    setOver(false);
+  }, []);
+
+  const leave = useCallback((message: string | null = null) => {
+    stopVoice();
+    if (!message) room.current?.send({ t: "leave" });
+    room.current?.close();
+    room.current = null;
+    saveSeat(null);
+    clearMatch();
+    setStage("menu");
+    setStatus("");
+    setError(message);
+    setRequest(null);
+  }, [clearMatch, stopVoice]);
+
+  const sendInput = useCallback((fields: Record<string, unknown>) => {
+    if (sim.current && sim.current.phase !== "over") {
+      room.current?.send({ t: "to-host", matchId: matchId.current, ...fields });
+    }
+  }, []);
+
   const onSimEvent = useCallback((e: SimEvent) => {
-    setLog((l) => [...l.slice(-60), e]);
     const au = audio.current;
     if (!au) return;
     if (e.kind === "kill") au.play("kill");
-    else if (e.kind === "meeting") {
-      au.play(e.data?.body ? "body" : "alarm");
-      tasks.current?.active && tasks.current.close();
-      showMap.current = false;
-    } else if (e.kind === "sabotage" && String(e.text).includes("REACTOR")) au.play("crisis");
-    else if (e.kind === "fixed" || e.kind === "win") au.stop("crisis");
-    if (e.kind === "win") {
-      au.stop("music");
+    else if (e.kind === "meeting") au.play(e.data?.body ? "body" : "alarm");
+    else if (e.kind === "sabotage" && e.text.includes("REACTOR")) au.play("crisis");
+    else if (e.kind === "fixed") au.stop("crisis");
+    else if (e.kind === "win") {
+      au.stopAll();
       au.play(e.data?.winner === "CREW" ? "victory_crew" : "victory_imposter");
-    }
-    if (e.kind === "vent") au.play("vent");
+    } else if (e.kind === "vent") au.play("vent");
   }, []);
 
-  const makeTasks = useCallback((s: Sim, host: boolean) => {
-    const au = audio.current;
-    tasks.current = new TaskUI({
-      sfx: (n) => au?.play(n),
-      stop: (n) => au?.stop(n),
-      complete: (id) => {
-        if (host) creditTask(s, me.current, id);
-        else room.current?.send({ t: "to-host", k: "task", id });
-      },
-      toggleRole: () => {}, // the "Become Imposter" cheat is disabled online
-    });
-    (window as unknown as { __game: unknown }).__game = { sim: s, tasks: tasks.current };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  useEffect(() => {
+    if (!request || !assets.current) return;
+    let seat = request.t === "resume" ? request : null;
+    let retryTimer: ReturnType<typeof setTimeout>;
+    let heartbeat: ReturnType<typeof setInterval>;
+    let retryCount = 0;
+    let outageSince = 0;
+    let disposed = false;
+    setError(null);
 
-  const creditTask = (s: Sim, colour: Colour, id: string) => {
-    if (!s.humans.has(colour) || s.role(colour) !== "CREW" || !s.ent(colour).alive) return;
-    const key = `${colour}:${id}`;
-    if (doneTasks.current.has(key)) return;
-    doneTasks.current.add(key);
-    s.taskCompleted(id, colour);
-  };
+    const connect = async () => {
+      if (disposed) return;
+      const r = new Room();
+      room.current = r;
+      const current = () => !disposed && room.current === r;
+      let accepted = false;
+      let lastPacket = performance.now();
+      let lastPing = lastPacket;
+      let lastCheck = lastPacket;
+      let awaiting = true;
+      let lastSnapshot = lastPacket;
+      let live = false;
+      setStatus(seat ? "Reconnecting to room " + seat.room + "…" : "Connecting…");
 
-  // ---- host: start the match ------------------------------------------------------
-  const startMatch = useCallback(() => {
-    const r = room.current!;
-    const a = assets.current!;
-    const ids = lobby.current.map((p) => p.id);
-    const rng = mulberry32((Math.random() * 2 ** 32) >>> 0);
-    const cols = shuffle(rng, [...COLOURS]).slice(0, ids.length);
-    ids.forEach((id, i) => colourOf.current.set(id, cols[i]));
-    me.current = colourOf.current.get(r.id)!;
-    doneTasks.current.clear();
+      const retry = (reason: string) => {
+        if (!current()) return;
+        clearInterval(heartbeat);
+        r.close();
+        room.current = null;
+        stopVoice();
+        clearMatch();
+        if (!seat) return leave(reason);
+        outageSince ||= Date.now();
+        if (Date.now() - outageSince >= 90000) return leave("Could not restore your seat. Please join a new room.");
+        setStatus(reason + " Reconnecting…");
+        retryTimer = setTimeout(connect, Math.min(5000, 500 * 2 ** retryCount++));
+      };
 
-    const s = new Sim(a.mapData, {
-      human: me.current, humans: cols, preGameTicks: 0,
-      onEvent: (e) => onSimEvent(e),
-    });
-    sim.current = s;
-    makeTasks(s, true);
-    r.send({ t: "start" });
-    r.send({ t: "bcast", kind: "start", assign: Object.fromEntries(colourOf.current) });
-    setStage("playing");
-  }, [makeTasks, onSimEvent]);
-
-  // ---- connection setup -----------------------------------------------------------
-  const wire = useCallback((r: Room) => {
-    r.on((m: RoomMsg) => {
-      if (m.t === "lobby") {
-        lobby.current = m.players;
-        setPlayers(m.players);
-        setMaxPlayers(m.maxPlayers);
-        voice.current?.sync(m.players.map((p: LobbyPlayer) => p.id));
-      } else if (m.t === "error") setError(m.error);
-      else if (m.t === "closed" || m.t === "disconnected") {
-        setError(m.reason ?? "Disconnected from the server");
-        setStage("menu");
-        sim.current = null;
-        voice.current?.stop();
-        setVoiceOn(false);
-      } else if (m.t === "peer-leave" && r.isHost) {
-        const c = colourOf.current.get(m.id);
-        if (c && sim.current) {
-          sim.current.humans.delete(c); // an AI takes the colour over
-          sim.current.inputs.delete(c);
+      try { await r.connect(); }
+      catch { retry("Could not reach the game server."); return; }
+      if (!current()) return r.close();
+      lastPacket = performance.now();
+      r.on((m: RoomMsg) => {
+        if (!current()) return;
+        lastPacket = performance.now();
+        if (m.t === "disconnected") return retry("Connection lost.");
+        if (m.t === "closed") return leave(m.reason ?? "The room closed.");
+        if (m.t === "error") {
+          if (m.code === "resume-invalid" || (!accepted && !seat)) return leave(m.error);
+          if (!accepted) return retry(m.error);
+          setStatus("");
+          setError(m.error);
+          return;
         }
-      } else if (r.isHost) {
-        // guest -> host
-        const s = sim.current;
-        const c = colourOf.current.get(m.from ?? -1);
-        if (!s || !c || m.t !== "to-host") return;
-        if (m.k === "in") s.inputs.set(c, sanitize(m.i));
-        else if (m.k === "vote") s.humanVote(m.target ?? null, c);
-        else if (m.k === "task") creditTask(s, c, String(m.id));
-        else if (m.k === "act") applyAct(s, c, m.a as Act);
-      } else if (m.t === "bcast" || m.t === "to") {
-        // host -> guest
+        if (m.t === "created" || m.t === "joined") {
+          accepted = true;
+          seat = { t: "resume", room: m.room, token: m.token };
+          saveSeat(seat);
+          setCode(m.room);
+          setError(null);
+          return;
+        }
+        if (m.t === "lobby") {
+          const roster: LobbyPlayer[] = m.players;
+          const player = roster.find((p) => p.id === r.id);
+          if (!player) return retry("Your seat is missing from the roster.");
+          setPlayers(roster);
+          setMaxPlayers(m.maxPlayers);
+          r.isHost = player.host;
+          setIsHost(player.host);
+          peers.current = roster.filter((p) => p.connected !== false).map((p) => p.id);
+          voice.current?.sync(peers.current);
+          if (m.started && !sim.current && !awaiting) {
+            awaiting = true;
+            lastSnapshot = lastPacket;
+          }
+          if (!m.started) {
+            if (sim.current) clearMatch();
+            live = false;
+            awaiting = false;
+            retryCount = outageSince = 0;
+            setStage("lobby");
+            setStatus("");
+          }
+          return;
+        }
+        if (m.t === "task-rejected") {
+          const tk = tasks.current;
+          if (tk) tk.restore(m.done ?? [...tk.done].filter((id) => id !== m.id), !!m.hasGasCan);
+          setError("That task could not be recorded. Return to its panel to try again.");
+          return;
+        }
+        if (m.t !== "bcast") return;
         if (m.kind === "start") {
           const assign = m.assign as Record<string, Colour>;
-          me.current = assign[String(r.id)];
-          const s = new Sim(assets.current!.mapData, {
-            human: me.current, humans: Object.values(assign), preGameTicks: 0,
-            onEvent: (e) => onSimEvent(e),
-          });
+          const colour = assign?.[String(r.id)];
+          if (!COLOURS.includes(colour)) return retry("No player colour was assigned.");
+          clearMatch();
+          setError(null);
+          setStatus("Joining match…");
+          me.current = colour;
+          matchId.current = m.matchId;
+          const s = new Sim(assets.current!.mapData, { human: colour, humans: Object.values(assign), preGameTicks: 0 });
           s.mirror = true;
           s.eventLog.length = 0;
           s.fullLog.length = 0;
           sim.current = s;
-          makeTasks(s, false);
-          setLog([]);
-          setStage("playing");
-        } else if (m.kind === "snap" && sim.current) sim.current.applySnapshot(m.s as Snapshot);
-        else if (m.kind === "ev" && sim.current) sim.current.ingestEvents(m.ev as SimEvent[]);
+          const tk = tasks.current = new TaskUI({
+            sfx: (n) => audio.current?.play(n),
+            stop: (n) => audio.current?.stop(n),
+            complete: (id) => {
+              if (s.phase === "playing" && s.ent(colour).alive) sendInput({ k: "task", id });
+            },
+          });
+          tk.restore(m.done ?? [], !!m.hasGasCan);
+          awaiting = true;
+          lastSnapshot = lastPacket;
+          return;
+        }
+        const s = sim.current;
+        if (!s) return;
+        if (m.kind === "snap") {
+          const snap = m.s as Snapshot;
+          if (!snap.colours.includes(me.current)) return retry("Your character is missing.");
+          if (awaiting || snap.tick !== s.tick) lastSnapshot = lastPacket;
+          s.applySnapshot(snap);
+          live = s.phase !== "over";
+          if (s.phase !== "playing" || !s.ent(me.current).alive) {
+            if (tasks.current?.open) tasks.current.close();
+            showMap.current = false;
+          }
+          if (awaiting) {
+            awaiting = false;
+            retryCount = outageSince = 0;
+            if (diagnostics) (window as DebugWindow).__game = { sim: s, tasks: tasks.current, matchId: matchId.current };
+            setStage("playing");
+            setStatus("");
+            if (live) audio.current?.play("music");
+            if (s.reactorCritical && live) audio.current?.play("crisis");
+          }
+          if (!live) setOver(true);
+        } else if (m.kind === "ev") {
+          const events = m.ev as SimEvent[];
+          s.ingestEvents(events);
+          setLog((list) => [...list, ...events].slice(-25));
+          if (!m.history) events.forEach(onSimEvent);
+        }
+      });
+      r.send(seat ?? request);
+      heartbeat = setInterval(() => {
+        if (!current()) return;
+        const now = performance.now();
+        // On wake, the timer can run before already queued socket messages.
+        // Give those messages one turn to arrive before replacing a healthy seat.
+        const delayed = now - lastCheck > 2000;
+        lastCheck = now;
+        if (delayed) return;
+        if ((live || (accepted && awaiting)) && now - lastSnapshot > 4500) return retry("Match updates stopped.");
+        if (now - lastPacket > (accepted ? 20000 : 8000)) return retry("The game server stopped responding.");
+        if (accepted && now - lastPing > 8000) {
+          lastPing = now;
+          r.send({ t: "ping", ts: now });
+        }
+      }, 1000);
+    };
+    void connect();
+    return () => {
+      disposed = true;
+      clearTimeout(retryTimer);
+      clearInterval(heartbeat);
+      voice.current?.stop();
+      room.current?.close();
+      room.current = null;
+      if (diagnostics) {
+        delete (window as DebugWindow).__game;
+        delete (window as DebugWindow).__voice;
       }
-    });
-  }, [makeTasks, onSimEvent]);
+    };
+  }, [request, clearMatch, leave, onSimEvent, sendInput, stopVoice]);
 
-  const create = async () => {
-    setError(null);
-    try {
-      const r = (room.current = new Room());
-      await r.connect();
-      wire(r);
-      r.send({ t: "create", name, maxPlayers });
-      const m = await r.once("created");
-      setCode(m.room);
-      setIsHost(true);
-      setStage("lobby");
-      lobby.current = [{ id: r.id, name, host: true }];
-      setPlayers(lobby.current);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  };
-  const join = async () => {
-    setError(null);
-    try {
-      const r = (room.current = new Room());
-      await r.connect();
-      wire(r);
-      r.send({ t: "join", room: joinCode.trim().toUpperCase(), name });
-      const m = await r.once("joined");
-      setCode(m.room);
-      setIsHost(false);
-      setStage("lobby");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  };
-
-  // ---- voice ----------------------------------------------------------------------
   const toggleVoice = async () => {
     const r = room.current;
-    if (!r) return;
-    if (voiceOn) {
-      voice.current?.stop();
-      voice.current = null;
-      setVoiceOn(false);
-      setVoicePeers(0);
-      return;
-    }
+    if (!r || voiceBusy) return;
+    if (voice.current) return stopVoice();
+    setError(null);
+    setVoiceBusy(true);
+    const v = voice.current = new VoiceMesh(r, (ids) => setVoicePeers(ids.length));
     try {
-      const v = (voice.current = new VoiceMesh(r, (ids) => setVoicePeers(ids.length)));
       await v.start();
-      (window as unknown as { __voice: unknown }).__voice = v;
+      if (voice.current !== v || !v.active) return;
+      if (diagnostics) (window as DebugWindow).__voice = v;
+      v.sync(peers.current);
       setVoiceOn(true);
-      v.sync(lobby.current.map((p) => p.id));
-    } catch (e) {
-      setError("Microphone unavailable: " + (e instanceof Error ? e.message : String(e)));
+      setVoiceBusy(false);
+    } catch {
+      if (voice.current !== v) return;
+      stopVoice();
+      setError("Microphone unavailable. Check your browser permissions and try again.");
     }
   };
 
-  // ---- actions (host applies directly, guests ask the host) ---------------------------
-  const act = useCallback((a: Act) => {
-    const s = sim.current;
-    if (!s) return;
-    if (!room.current?.isHost) return void room.current?.send({ t: "to-host", k: "act", a });
-    applyAct(s, me.current, a, audio.current);
+  const toggleMute = useCallback(() => {
+    const v = voice.current;
+    if (!v?.active) return;
+    v.setMuted(!v.muted);
+    setVoiceMuted(v.muted);
   }, []);
 
+  const act = useCallback((a: Act) => sendInput({ k: "act", a }), [sendInput]);
+
   const interact = useCallback(() => {
-    const s = sim.current!;
-    const t = tasks.current!;
-    const au = audio.current;
-    if (s.phase !== "playing" || t.open) return;
+    const s = sim.current;
+    const t = tasks.current;
+    if (!s || !t || s.phase !== "playing" || t.open) return;
     const c = me.current;
     const e = s.ent(c);
     if (!e.alive) return;
-    const imp = s.role(c) === "IMPOSTER";
     const prompt = s.humanPrompt(c);
     if (prompt.kind === "vent") return act("vent");
     if (prompt.kind === "emergency") return act("emergency");
-    if (near(e, CAFE_COMP.pos, CAFE_COMP.radius)) return t.openOverlay("cafe");
     if (near(e, SECURITY_MONITOR.pos, SECURITY_MONITOR.radius)) return t.openOverlay("security");
     if (near(e, ADMIN_MAP.pos, ADMIN_MAP.radius)) return t.openOverlay("admin");
-    if (imp) return;
+    if (s.role(c) === "IMPOSTER") return;
     if (!t.hasGasCan && !t.done.has("fuel") && near(e, GAS_CAN_POS, GAS_CAN_RADIUS)) {
+      act("gas");
       t.hasGasCan = true;
-      au?.play("pick_gas");
+      audio.current?.play("pick_gas");
       return;
     }
-    const def = TASKS.find((d) => near(e, d.pos, d.radius));
-    if (def) t.openTask(def.id);
+    const def = TASKS.find((d) => !t.done.has(d.id) && near(e, d.pos, d.radius));
+    if (def) { setError(null); t.openTask(def.id); }
   }, [act]);
 
-  // ---- game loop -------------------------------------------------------------------
+  const rematch = useCallback(() => {
+    if (sim.current?.phase === "over") room.current?.send({ t: "rematch", matchId: matchId.current });
+  }, []);
+
+  // Movement is refreshed even while a key is held. Discrete actions (e.g.
+  // venting) are sent once. Minigames advance at 60 Hz on every display.
   useEffect(() => {
-    if (stage !== "playing") return;
-    const r = room.current!;
+    if (stage !== "playing" || status) return;
     const canvas = canvasRef.current!;
     const ctx = canvas.getContext("2d")!;
-    audio.current?.play("music");
     let raf = 0;
     let last = performance.now();
     let acc = 0;
-    let tickN = 0;
-    let sentEv = 0;
     let lastIn = "";
     let lastInAt = 0;
+    let killUntil = 0;
+    let drawnSim: Sim | null = null;
+    let drawnTick = -1;
+    let drewMap = false;
+    let drewTask = false;
 
-    const frame = (now: number) => {
-      raf = requestAnimationFrame(frame);
+    const sendKeys = (now: number) => {
       const s = sim.current;
-      if (!s || !s.entities.has(me.current)) return;
-      const tk = tasks.current!;
-      acc += Math.min(0.25, (now - last) / 1000);
-      last = now;
-
+      if (!s || s.phase !== "playing" || !s.ent(me.current).alive) return;
       const k = keys.current;
       const input: HumanInput = {
         left: k.has("ArrowLeft") || k.has("KeyA"), right: k.has("ArrowRight") || k.has("KeyD"),
         up: k.has("ArrowUp") || k.has("KeyW"), down: k.has("ArrowDown") || k.has("KeyS"),
-        kill: k.has("Enter") || k.has("NumpadEnter"), frozen: tk.open,
+        kill: now < killUntil || k.has("Enter") || k.has("NumpadEnter"), frozen: !!tasks.current?.open,
       };
-      if (r.isHost) {
-        Object.assign(s.input, input);
+      const sig = JSON.stringify(input);
+      if (sig !== lastIn || now - lastInAt > 400) {
+        lastIn = sig;
+        lastInAt = now;
+        sendInput({ k: "in", i: input });
+      }
+    };
+    const frame = (now: number) => {
+      const s = sim.current;
+      const tk = tasks.current;
+      if (!s || !tk) return;
+      if (s.phase !== "over") {
+        raf = requestAnimationFrame(frame);
+        acc += Math.min(0.25, Math.max(0, (now - last) / 1000));
+        last = now;
         while (acc >= DT) {
-          if (llmEnabled) brain.tick(s);
-          s.step();
           tk.step(assets.current!);
           acc -= DT;
-          if (++tickN % 3 === 0) {
-            r.send({ t: "bcast", kind: "snap", s: s.snapshot(), lossy: true });
-            const ev = s.eventsSince(sentEv);
-            if (ev.length) {
-              sentEv += ev.length;
-              r.send({ t: "bcast", kind: "ev", ev });
-            }
-          }
         }
-      } else {
-        acc = 0;
-        tk.step(assets.current!);
-        const sig = JSON.stringify(input);
-        if (sig !== lastIn || now - lastInAt > 400) {
-          lastIn = sig;
-          lastInAt = now;
-          r.send({ t: "to-host", k: "in", i: input });
-        }
+        sendKeys(now);
+        // Snapshots arrive at 20 Hz. Repaint between them only for local UI.
+        if (s === drawnSim && s.tick === drawnTick && showMap.current === drewMap && !tk.open && !drewTask) return;
       }
-
+      drawnSim = s;
+      drawnTick = s.tick;
+      drewMap = showMap.current;
+      drewTask = !!tk.open;
       hits.current = render(ctx, s, assets.current!, {
-        cameraTarget: me.current, human: me.current, revealImposter: false, tasks: tk, showMap: showMap.current, paused: false,
+        cameraTarget: me.current, human: me.current, revealImposter: false, tasks: tk,
+        showMap: showMap.current, paused: false, endPrompt: "SPACE = return to the lobby",
       });
     };
     raf = requestAnimationFrame(frame);
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab", "AltLeft", "AltRight"].includes(e.code)) e.preventDefault();
       if ((e.target as HTMLElement)?.tagName === "INPUT") return;
+      if (["Space", "Enter", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab", "AltLeft", "AltRight"].includes(e.code)) e.preventDefault();
       const s = sim.current;
       const tk = tasks.current;
-      if (!s || !tk) return;
+      if (!s || !tk || e.repeat) return;
+      if (e.code === "KeyM") return toggleMute();
+      if (s.phase === "over" && e.code === "Space") return rematch();
+      if (s.phase !== "playing" || !s.ent(me.current).alive) return;
       keys.current.add(e.code);
-      if (e.repeat) return;
       tk.keyDown(e.code);
-      if (e.code === "Escape" && tk.open) return tk.close();
-      if (e.code === "Tab" && !tk.open && s.ent(me.current).alive) {
-        showMap.current = !showMap.current;
-        audio.current?.play("pause");
+      if (e.code === "Escape" && tk.open) tk.close();
+      else if (!tk.open) {
+        // A quick tap can otherwise send both edges between two server ticks.
+        if (e.code === "Enter" || e.code === "NumpadEnter") killUntil = performance.now() + 50;
+        if (e.code === "Tab") {
+          showMap.current = !showMap.current;
+          audio.current?.play("pause");
+        }
+        if (e.code === "Space") interact();
+        if (e.code === "ControlLeft" || e.code === "ControlRight") act("lights");
+        if (e.code === "ShiftLeft" || e.code === "ShiftRight") act("reactor");
+        if (e.code === "AltLeft" || e.code === "AltRight") act("tp");
       }
-      if (e.code === "Space" && !tk.open) interact();
-      if (e.code === "ControlLeft" || e.code === "ControlRight") act("lights");
-      if (e.code === "ShiftLeft" || e.code === "ShiftRight") act("reactor");
-      if (e.code === "AltLeft" || e.code === "AltRight") act("tp");
-      if (e.code === "KeyM") toggleMute();
+      sendKeys(performance.now());
     };
     const onKeyUp = (e: KeyboardEvent) => {
       keys.current.delete(e.code);
       tasks.current?.keyUp(e.code);
+      sendKeys(performance.now());
     };
-    const onBlur = () => keys.current.clear();
+    const onBlur = () => {
+      killUntil = 0;
+      keys.current.forEach((code) => tasks.current?.keyUp(code));
+      keys.current.clear();
+      sendKeys(performance.now());
+    };
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", onBlur);
@@ -375,36 +488,36 @@ export default function OnlineGame() {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stage, interact, act]);
-
-  const toggleMute = () => {
-    const v = voice.current;
-    if (!v) return;
-    v.setMuted(!v.muted);
-    setVoiceMuted(v.muted);
-  };
+  }, [stage, status, interact, act, sendInput, rematch, toggleMute]);
 
   const onCanvasClick = (ev: React.MouseEvent<HTMLCanvasElement>) => {
-    const c = canvasRef.current!;
-    const rc = c.getBoundingClientRect();
+    const s = sim.current;
+    if (!s || status || !s.ent(me.current).alive) return;
+    const rc = ev.currentTarget.getBoundingClientRect();
     const x = ((ev.clientX - rc.left) / rc.width) * WIDTH;
     const y = ((ev.clientY - rc.top) / rc.height) * HEIGHT;
-    if (tasks.current?.open && assets.current) return tasks.current.click(x, y, assets.current);
+    if (s.phase === "playing" && tasks.current?.open && assets.current) return tasks.current.click(x, y, assets.current);
+    if (s.phase !== "meeting" || s.meetingPhase !== 2) return;
     const h = hits.current.find((q) => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h);
-    if (!h || !sim.current) return;
+    if (!h) return;
     audio.current?.play("selected");
-    if (room.current?.isHost) sim.current.humanVote(h.target, me.current);
-    else room.current?.send({ t: "to-host", k: "vote", target: h.target });
+    sendInput({ k: "vote", target: h.target });
   };
 
   const bots = Math.max(0, 10 - players.length);
+  const voiceButton = (
+    <button className="btn small" disabled={!!status || voiceBusy} onClick={toggleVoice}>
+      {voiceBusy ? "Connecting microphone…" : voiceOn ? `Leave voice (${voicePeers} connected)` : stage === "lobby" ? "Join voice chat" : "Join voice"}
+    </button>
+  );
   return (
     <div className="gamewrap">
       <div className="canvasbox" style={{ display: stage === "playing" ? undefined : "none" }}>
         <canvas ref={canvasRef} width={WIDTH} height={HEIGHT} onClick={onCanvasClick} />
+        {status && <div className="overlay" role="status">{status}</div>}
       </div>
-
+      {stage === "playing" && !over && !status && <TouchControls mode="online" />}
+      {error && <p role="alert" style={{ color: "#ff8b8b", padding: "12px 0" }}>{error}</p>}
       {stage !== "playing" && (
         <div className="container" style={{ maxWidth: 560 }}>
           <h2>Online multiplayer</h2>
@@ -414,44 +527,38 @@ export default function OnlineGame() {
               <progress value={progress[0]} max={progress[1]} />
             </>
           )}
-          {error && <p style={{ color: "#ff6b6b" }}>{error}</p>}
-          {ready && stage === "menu" && (
+          {!ready && error && <button className="btn" onClick={() => setLoadAttempt((n) => n + 1)}>Try again</button>}
+          {status && <p role="status">{status}</p>}
+          {ready && stage === "menu" && !request && (
             <div className="card" style={{ display: "grid", gap: 10 }}>
               <label>
                 Name <input value={name} maxLength={16} onChange={(e) => setName(e.target.value)} />
               </label>
               <label>Human player slots (including host) <select value={maxPlayers} onChange={(e) => setMaxPlayers(Number(e.target.value))}>{Array.from({ length: 10 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}</select></label>
-              <button className="btn" onClick={create}>Host a game</button>
+              <button className="btn" onClick={() => setRequest({ t: "create", name, maxPlayers })}>Host a game</button>
               <div>
-                <input placeholder="ROOM CODE" value={joinCode} maxLength={4} onChange={(e) => setJoinCode(e.target.value.toUpperCase())} />
-                <button className="btn small" onClick={join} disabled={joinCode.length !== 4}>Join</button>
+                <input placeholder="ROOM CODE" aria-label="Room code" value={joinCode} maxLength={4} onChange={(e) => setJoinCode(e.target.value.trim().toUpperCase())} />
+                <button className="btn small" onClick={() => setRequest({ t: "join", room: joinCode, name })} disabled={joinCode.length !== 4}>Join</button>
               </div>
-              <p style={{ opacity: 0.7, fontSize: 13 }}>
-                Needs the relay: <code>npm run mp-server</code> (port 3001, or set <code>NEXT_PUBLIC_MP_URL</code>). The host&apos;s browser
-                runs the match; unfilled colours are AI agents.
-              </p>
+              <p>AI agents fill empty slots. If the connection drops, this tab will try to recover your seat.</p>
             </div>
           )}
           {stage === "lobby" && (
             <div className="card" style={{ display: "grid", gap: 10 }}>
-              <h3>
-                Room <code>{code}</code>
-              </h3>
+              <h3>Room <code>{code}</code></h3>
               <ul>
                 {players.map((p) => (
                   <li key={p.id}>
-                    {p.name}
-                    {p.host ? " (host)" : ""}
-                    {p.id === room.current?.id ? " — you" : ""}
+                    {p.name}{p.host ? " (host)" : ""}{p.id === room.current?.id ? " — you" : ""}{p.connected === false ? " — reconnecting" : ""}
                   </li>
                 ))}
               </ul>
               <p>Human players: {players.length} / {maxPlayers}</p>
-              {isHost && <label><input type="checkbox" checked={llmEnabled} onChange={(e) => setLlmEnabled(e.target.checked)} /> Enable LLM agents (uses server API configuration)</label>}
+              {isHost && (BUILD_LLM_MODE as string) !== "off" && <label><input type="checkbox" checked={llmEnabled} onChange={(e) => setLlmEnabled(e.target.checked)} /> Use AI dialogue rewrites</label>}
               <p>{bots} AI agent{bots === 1 ? "" : "s"} will fill the rest.</p>
-              <button className="btn small" onClick={toggleVoice}>{voiceOn ? "Leave voice" : "Join voice chat"}</button>
+              {voiceButton}
               {isHost ? (
-                <button className="btn" onClick={startMatch}>Start match</button>
+                <button className="btn" disabled={!!status} onClick={() => { setError(null); room.current?.send({ t: "start", llm: llmEnabled }); }}>Start match</button>
               ) : (
                 <p>Waiting for the host to start…</p>
               )}
@@ -460,21 +567,24 @@ export default function OnlineGame() {
         </div>
       )}
 
-      <div className="toolbar">
-        <Link href="/">← Home</Link>
+      <div className="toolbar" style={{ flexWrap: "wrap" }}>
+        <Link href="/" onClick={() => leave()}>← Home</Link>
         {stage === "playing" && (
           <>
-            <button className="btn small" onClick={toggleVoice}>{voiceOn ? `Voice on (${voicePeers})` : "Join voice"}</button>
+            {voiceButton}
             {voiceOn && <button className="btn small" onClick={toggleMute}>{voiceMuted ? "Unmute mic (M)" : "Mute mic (M)"}</button>}
             <span className="pill">Room {code}</span>
+            {over && <button className="btn small" onClick={rematch}>Return to lobby</button>}
           </>
         )}
+        {stage !== "menu" && <Link href={`/watch?room=${code}`} target="_blank" rel="noopener noreferrer">Spectator link</Link>}
+        {request && <button className="btn small ghost" onClick={() => leave()}>{stage === "menu" ? "Cancel" : "Leave room"}</button>}
       </div>
       {stage === "playing" && (
         <details className="chat" open>
           <summary>Match log</summary>
           <ul>
-            {log.slice(-25).map((e, i) => (
+            {log.map((e, i) => (
               <li key={i} className={e.kind}>
                 <span>{Math.floor(e.tick / 60)}s</span> {e.text}
               </li>
@@ -484,21 +594,4 @@ export default function OnlineGame() {
       )}
     </div>
   );
-}
-
-function sanitize(i: Partial<HumanInput> | undefined): HumanInput {
-  return { left: !!i?.left, right: !!i?.right, up: !!i?.up, down: !!i?.down, kill: !!i?.kill, frozen: !!i?.frozen };
-}
-
-function applyAct(s: Sim, c: Colour, a: Act, au?: Audio_ | null) {
-  if (a === "vent") s.toggleVent(c);
-  else if (a === "emergency") {
-    if (s.pressEmergencyButton(c) === "cooldown") au?.play("kill_cooldown");
-  } else if (a === "lights") {
-    if (s.toggleLights(c) === "denied") au?.play("kill_cooldown");
-  } else if (a === "reactor") {
-    if (s.toggleReactor(c) === "denied") au?.play("kill_cooldown");
-  } else if (a === "tp") {
-    if (s.ventTeleport(c)) au?.play("swap");
-  }
 }

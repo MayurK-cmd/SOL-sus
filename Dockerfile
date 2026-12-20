@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # SolSus web app. One image, two processes:
 #   web:   docker run -p 3000:3000 --env-file .env.local ghcr.io/<owner>/sol-sus
-#   relay: docker run -p 3001:3001 -e PORT=3001 ghcr.io/<owner>/sol-sus node server/mp-server.mjs
+#   game:  docker run -p 3001:3001 -e PORT=3001 -v solsus-games:/app/.mp-state ghcr.io/<owner>/sol-sus node server/mp-server.mjs
 # NEXT_PUBLIC_* values are inlined into the browser bundle at build time, so pass them as build
 # args; server-only settings (CHAIN_WRITER, keys, LLM provider...) are read at run time.
 
@@ -39,6 +39,8 @@ COPY --from=build --chown=node:node /app/.next ./.next
 COPY --from=build --chown=node:node /app/public ./public
 COPY --from=build --chown=node:node /app/data ./data
 COPY --from=build --chown=node:node /app/server ./server
+COPY --from=build --chown=node:node /app/src/engine ./src/engine
+RUN mkdir .mp-state && chown node:node .mp-state
 USER node
 EXPOSE 3000 3001
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

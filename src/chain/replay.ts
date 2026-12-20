@@ -1,5 +1,5 @@
-// Port of EventLogger (the original Python EventLogger): same event shape, same
-// "|"-joined sorted-key JSON, same SHA-256 replay hash, same game_log_<id>.json export.
+// Local match event export. Retain the timestamped event format and include the
+// complete event stream, including the actions that explain a task or reactor win.
 import type { Sim, SimEvent } from "~/engine/sim";
 
 interface ChainEvent {
@@ -9,27 +9,29 @@ interface ChainEvent {
   data: Record<string, unknown>;
 }
 
-const TYPE: Partial<Record<SimEvent["kind"], string>> = {
+const TYPE: Record<SimEvent["kind"], string> = {
+  start: "GAME_START", info: "INFO", trading_locked: "TRADING_LOCKED", task: "TASK",
+  vent: "VENT", sabotage: "SABOTAGE", fixed: "REPAIR",
   kill: "KILL", meeting: "MEETING_START", speak: "SPEAK", vote: "VOTE", eject: "EJECT", win: "GAME_END",
 };
 
 export function toChainEvents(sim: Sim): ChainEvent[] {
-  const out: ChainEvent[] = [{ t: 0, type: "GAME_START", agent_id: null, data: {} }];
-  for (const e of sim.fullLog) {
-    const type = TYPE[e.kind];
-    if (!type) continue;
-    const d = (e.data ?? {}) as Record<string, any>;
-    const t = e.tick / 60;
-    switch (e.kind) {
-      case "kill": out.push({ t, type, agent_id: d.killer, data: { victim: d.victim } }); break;
-      case "meeting": out.push({ t, type, agent_id: d.trigger, data: {} }); break;
-      case "speak": out.push({ t, type, agent_id: d.agent, data: { message: d.message } }); break;
-      case "vote": out.push({ t, type, agent_id: d.voter, data: { target: d.target ?? null } }); break;
-      case "eject": out.push({ t, type, agent_id: d.ejected, data: { was_imposter: d.wasImposter } }); break;
-      case "win": out.push({ t, type, agent_id: null, data: { winner: d.winner, imposter: d.imposter } }); break;
-    }
-  }
-  return out;
+  const events = sim.fullLog.map((e) => {
+    const data: Record<string, unknown> = { ...e.data, text: e.text };
+    if (e.kind === "win") data.reason = e.text;
+    if (e.kind === "eject") data.was_imposter = data.wasImposter;
+    const actor = data.agent ?? data.killer ?? data.trigger ?? data.voter ?? data.ejected;
+    return { t: e.tick / 60, type: TYPE[e.kind], agent_id: typeof actor === "string" ? actor : null, data };
+  });
+  const positions = sim.track.map(({ tick, positions }) => ({
+    t: tick / 60, type: "POSITIONS", agent_id: null, data: { positions },
+  }));
+  // A final position sample can be stamped at the winning tick. Keep the
+  // outcome last even when other events share that timestamp.
+  const end = events.at(-1)?.type === "GAME_END" ? events.pop() : undefined;
+  const timeline = [...events, ...positions].sort((a, b) => a.t - b.t);
+  if (end) timeline.push(end);
+  return timeline;
 }
 
 /** json.dumps(obj, sort_keys=True) — Python separators (", " and ": "). */

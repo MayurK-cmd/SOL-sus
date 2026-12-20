@@ -60,7 +60,7 @@ The default RPC is MagicBlock's devnet endpoint (`https://rpc.magicblock.app/dev
 
 ```bash
 docker run -p 3000:3000 --env-file .env.local ghcr.io/<owner>/sol-sus                      # web app
-docker run -p 3001:3001 -e PORT=3001 ghcr.io/<owner>/sol-sus node server/mp-server.mjs       # /online relay
+docker run -p 3001:3001 -e PORT=3001 -v solsus-games:/app/.mp-state ghcr.io/<owner>/sol-sus node server/mp-server.mjs  # Online and Spectate
 ```
 
 Server-only settings (`CHAIN_WRITER`, `SOLANA_KEYPAIR`, LLM keys, …) are read at run time; mount a

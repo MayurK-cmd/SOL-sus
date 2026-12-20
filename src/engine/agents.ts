@@ -4,7 +4,7 @@ import { PERSONALITIES, type Personality, type Situation } from "./personalities
 
 export type Role = "IMPOSTER" | "CREW";
 export interface Observation { position: [number, number]; nearby_agents: Colour[]; alive_agents: Colour[]; dead_agents: Colour[]; role: Role; meeting_active: boolean; meeting_phase: "none" | "dialogue" | "voting"; can_kill: boolean; }
-export type Action = { type: "MOVE"; data: Direction } | { type: "KILL"; data: Colour } | { type: "VOTE"; data: Colour | null } | { type: "SPEAK"; data: string } | { type: "NONE" };
+export type Action = { type: "MOVE"; data: Direction; maxDistance?: number } | { type: "KILL"; data: Colour } | { type: "VOTE"; data: Colour | null } | { type: "SPEAK"; data: string } | { type: "NONE" };
 export interface PublicIntent { speaker: Colour; act: Situation; target?: Colour; reason?: string; claimedRoom?: string; claimedAtTick?: number; line: string; voice: string[] }
 export interface AgentController { role: Role; agentId: Colour; getAction(obs: Observation): Action; resetVote(): void; }
 

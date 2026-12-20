@@ -15,14 +15,25 @@ Put the printed program id in `declare_id!` (`lib.rs`) and in `.env.local` as `N
 cp .env.example .env.local     # fill in what you need
 npm install
 npm run build && npm start     # or npm run dev
-npm run mp-server              # second process, only for /online (multiplayer + voice relay)
+npm run mp-server              # second terminal for /online and /watch
 ```
-Run it on a long-lived Node host (the relay and the on-chain writer keep state in memory).
+Run one long-lived game server for all rooms and the shared AI match. Start it after the web build
+or `npm run sync` has generated the map. Route WebSocket upgrades to that process. For HTTPS pages
+set `NEXT_PUBLIC_MP_URL` to a reachable `wss://` endpoint before building the web app.
+
+Set game server variables in the process environment. It listens on `PORT` or `MP_PORT` (default 3001)
+and accepts an optional `MP_HOST` bind address. For optional dialogue rewrites, set `MP_WEB_URL` to
+the Next.js origin reachable from that process (default `http://localhost:3000`).
+
+Mount a private writable volume at `/app/.mp-state` in Docker or set `MP_STATE_DIR`. Room files contain
+seat tokens and input history. Never serve them as static files. The server checkpoints every two seconds.
+Restart the same build with the same storage within 90 seconds for players to resume in the same tab.
+The most recent actions may roll back after a crash. Independent replicas do not share active rooms.
 
 | Feature | Env |
 | --- | --- |
 | LLM agents | `LLM_PROVIDER`, `LLM_MODEL`, `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` |
-| Multiplayer | `NEXT_PUBLIC_MP_URL` (browser -> relay, default `ws://<host>:3001`) |
+| Online and Spectate | `NEXT_PUBLIC_MP_URL` (browser to game server) |
 | Record matches on Solana | `CHAIN_WRITER=1`, `SOLANA_KEYPAIR_PATH`, `CHAIN_API_KEY` (spends SOL; devnet only) |
 | Solana token page `/trade` | `NEXT_PUBLIC_SOLSUS_PROGRAM_ID`, `SOLANA_RPC_URL` (optional `TRADING_API_KEY`) |
 
