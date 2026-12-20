@@ -1,0 +1,150 @@
+name: Deploy program (devnet)
+
+# Manual, reviewed deploys of the Anchor program to Solana devnet.
+#
+# Setup (repository owner, once):
+#   1. Settings -> Environments -> New environment "devnet"; add required reviewers and restrict it
+#      to the master branch.
+#   2. In that environment add the secret DEVNET_UPGRADE_AUTHORITY_KEYPAIR: the JSON keypair array of
+#      the program's upgrade authority. It pays for the deploy, so keep it funded with devnet SOL.
+#   3. Add the environment variable SOLSUS_PROGRAM_ID (the deployed program id).
+#
+# The job builds from the selected ref, checks the binary is SBPF v3 and that declare_id! matches
+# SOLSUS_PROGRAM_ID, checks the keypair really is the on-chain upgrade authority, and only then
+# upgrades. A failed upload closes its buffer so the SOL comes back.
+on:
+  workflow_dispatch:
+    inputs:
+      rpc-url:
+        description: Devnet RPC (MagicBlock's devnet RPC is less rate-limited than the public one)
+        default: https://rpc.magicblock.app/devnet
+        required: true
+      dry-run:
+        description: Build and run every check, but do not deploy
+        type: boolean
+        default: true
+
+concurrency:
+  group: deploy-program-devnet
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  AGAVE_VERSION: "4.4.1"
+
+jobs:
+  deploy:
+    name: Deploy to devnet${{ inputs.dry-run && ' (dry run)' || '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: devnet
+      url: https://explorer.solana.com/address/${{ vars.SOLSUS_PROGRAM_ID }}?cluster=devnet
+    steps:
+      - name: Refuse anything but devnet
+        env:
+          RPC_URL: ${{ inputs.rpc-url }}
+        run: |
+          case "$RPC_URL" in
+            *mainnet*) echo "::error::this workflow only deploys to devnet"; exit 1 ;;
+            *devnet*) ;;
+            *) echo "::error::RPC URL must be a devnet endpoint"; exit 1 ;;
+          esac
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: contracts/solsus-solana -> target
+
+      - name: Build program
+        id: build
+        uses: ./.github/actions/build-program
+        with:
+          agave-version: ${{ env.AGAVE_VERSION }}
+
+      - name: Check program id
+        env:
+          DECLARED: ${{ steps.build.outputs.declared-id }}
+          EXPECTED: ${{ vars.SOLSUS_PROGRAM_ID }}
+        run: |
+          if [ -z "$EXPECTED" ]; then echo "::error::set the SOLSUS_PROGRAM_ID variable on the devnet environment"; exit 1; fi
+          if [ "$DECLARED" != "$EXPECTED" ]; then
+            echo "::error::declare_id! is $DECLARED but SOLSUS_PROGRAM_ID is $EXPECTED"
+            exit 1
+          fi
+
+      - name: Load upgrade authority
+        env:
+          KEYPAIR: ${{ secrets.DEVNET_UPGRADE_AUTHORITY_KEYPAIR }}
+        run: |
+          if [ -z "$KEYPAIR" ]; then echo "::error::DEVNET_UPGRADE_AUTHORITY_KEYPAIR is not set on the devnet environment"; exit 1; fi
+          umask 077
+          printf '%s' "$KEYPAIR" > "$RUNNER_TEMP/authority.json"
+
+      - name: Preflight (authority, balance, current deployment)
+        id: preflight
+        env:
+          RPC_URL: ${{ inputs.rpc-url }}
+          PROGRAM_ID: ${{ vars.SOLSUS_PROGRAM_ID }}
+          SO: ${{ steps.build.outputs.so-path }}
+        run: |
+          kp="$RUNNER_TEMP/authority.json"
+          me=$(solana-keygen pubkey "$kp")
+          show=$(solana program show "$PROGRAM_ID" -u "$RPC_URL" --output json)
+          authority=$(echo "$show" | python3 -c "import json,sys;print(json.load(sys.stdin).get('authority',''))")
+          if [ "$authority" != "$me" ]; then
+            echo "::error::on-chain upgrade authority is $authority, the secret's key is $me"
+            exit 1
+          fi
+          size=$(stat -c %s "$SO")
+          # the upload buffer needs rent for the whole binary until the upgrade consumes it
+          need=$(solana rent "$size" -u "$RPC_URL" --lamports | grep -oE '[0-9]+' | head -1)
+          have=$(solana balance "$me" -u "$RPC_URL" --lamports | grep -oE '[0-9]+' | head -1)
+          {
+            echo "### Devnet deploy preflight"
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Program | \`$PROGRAM_ID\` |"
+            echo "| Upgrade authority | \`$me\` |"
+            echo "| Currently deployed in slot | $(echo "$show" | python3 -c "import json,sys;print(json.load(sys.stdin).get('lastDeploySlot',''))") |"
+            echo "| Buffer rent needed | $need lamports |"
+            echo "| Authority balance | $have lamports |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$have" -lt $((need + 50000000)) ]; then
+            echo "::error::authority has $have lamports; needs about $((need + 50000000)) for the buffer and fees"
+            exit 1
+          fi
+
+      - name: Upgrade program
+        if: ${{ !inputs.dry-run }}
+        env:
+          RPC_URL: ${{ inputs.rpc-url }}
+          PROGRAM_ID: ${{ vars.SOLSUS_PROGRAM_ID }}
+          SO: ${{ steps.build.outputs.so-path }}
+        run: |
+          kp="$RUNNER_TEMP/authority.json"
+          solana program deploy "$SO" \
+            --program-id "$PROGRAM_ID" \
+            --upgrade-authority "$kp" \
+            --keypair "$kp" \
+            -u "$RPC_URL" \
+            --use-rpc \
+            --max-sign-attempts 50 \
+            --with-compute-unit-price 10000
+          slot=$(solana program show "$PROGRAM_ID" -u "$RPC_URL" --output json | python3 -c "import json,sys;print(json.load(sys.stdin)['lastDeploySlot'])")
+          echo "Deployed \`${GITHUB_SHA::7}\` to devnet in slot $slot." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Close leftover buffers
+        if: ${{ failure() && !inputs.dry-run }}
+        env:
+          RPC_URL: ${{ inputs.rpc-url }}
+        run: solana program close --buffers --keypair "$RUNNER_TEMP/authority.json" -u "$RPC_URL" || true
+
+      - name: Remove keypair
+        if: always()
+        run: rm -f "$RUNNER_TEMP/authority.json"
