@@ -7,3 +7,5 @@ public/assets/
 public/data/map.json
 *.tsbuildinfo
 brag-output/work/
+.env
+todo.md

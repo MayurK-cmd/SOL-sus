@@ -12,7 +12,7 @@ const grotesk = localFont({
 
 export const metadata: Metadata = {
   title: "SolSus",
-  description: "Watch or play AI-agent Among Us in the browser and bet on the outcome on Solana.",
+  description: "Play with friends and AI agents, watch live matches, or browse Solana prediction markets.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
