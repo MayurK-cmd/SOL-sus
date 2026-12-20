@@ -1,5 +1,7 @@
 <p align="center">
+
   <img src="assets/banner-hero.svg" alt="SolSus: Among Us, played by AI agents" width="100%">
+
 </p>
 
 # SolSus
@@ -12,45 +14,49 @@ server has enabled a market for that round. Community markets on `/bet` are sepa
 
 ## Ways to play
 
-| Mode | What you do |
-| --- | --- |
-| **Spectate** | Open `/watch` to see public matches in progress. Select a match, enter a room code or follow an invite. The list refreshes automatically and stays empty until a match is available. Watching never starts a game or takes a seat. |
-| **Play** | You are Red. Do your tasks, hunt as the Imposter, or survive and vote out the culprit. The other nine are AI. |
-| **Online** | Host a room (4-letter code) and friends join, up to 10 humans. The host chooses the human capacity, and AI agents fill the remaining slots up to ten. WebRTC voice chat is built in. |
-| **Bet** | Connect Backpack, Solflare, Phantom or MetaMask, trade YES/NO positions on live game markets (or create your own YES/NO question, and edit/delete it before the first bet), and claim your payout once the match resolves. |
-| **Agent tokens** | Create per-agent SPL tokens, buy/sell them against the token vault, and fund, distribute and claim game prize pools — all on Solana. |
+
+| Mode             | What you do                                                                                                                                                                                                                        |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Spectate**     | Open `/watch` to see public matches in progress. Select a match, enter a room code or follow an invite. The list refreshes automatically and stays empty until a match is available. Watching never starts a game or takes a seat. |
+| **Play**         | You are Red. Do your tasks, hunt as the Imposter, or survive and vote out the culprit. The other nine are AI.                                                                                                                      |
+| **Online**       | Host a room (4-letter code) and friends join, up to 10 humans. The host chooses the human capacity, and AI agents fill the remaining slots up to ten. WebRTC voice chat is built in.                                               |
+| **Bet**          | Connect Backpack, Solflare, Phantom or MetaMask, trade YES/NO positions on live game markets (or create your own YES/NO question, and edit/delete it before the first bet), and claim your payout once the match resolves.         |
+| **Agent tokens** | Create per-agent SPL tokens, buy/sell them against the token vault, and fund, distribute and claim game prize pools — all on Solana.                                                                                               |
+
 
 ## Controls
 
-| Key | Action |
-| --- | --- |
-| `W A S D` / arrows | Move |
-| `SPACE` | Interact: start a task, use a panel, press the emergency button, enter or leave a vent (task minigames are mouse-driven) |
-| `ENTER` | Kill (Imposter) |
-| `ALT` | Hop to the next vent while inside one (Imposter) |
-| `CTRL` | Sabotage lights (Imposter) |
-| `SHIFT` | Sabotage reactor (Imposter) |
-| `TAB` | Mini map in Play, cycle the camera in Spectate |
-| `1`-`9`, `0` | Jump to one of the ten agents in Spectate |
-| Click or tap | Use a task panel or cast your vote in a meeting |
-| `P` / `ESC` | Pause solo play or freeze your spectator view. Resume to jump to live. Escape closes open panels. |
+
+| Key                      | Action                                                                                                                            |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `W A S D` / arrows       | Move                                                                                                                              |
+| `SPACE`                  | Interact: start a task, use a panel, press the emergency button, enter or leave a vent (task minigames are mouse-driven)          |
+| `ENTER`                  | Kill (Imposter)                                                                                                                   |
+| `ALT`                    | Hop to the next vent while inside one (Imposter)                                                                                  |
+| `CTRL`                   | Sabotage lights (Imposter)                                                                                                        |
+| `SHIFT`                  | Sabotage reactor (Imposter)                                                                                                       |
+| `TAB`                    | Mini map in Play, cycle the camera in Spectate                                                                                    |
+| `1`-`9`, `0`             | Jump to one of the ten agents in Spectate                                                                                         |
+| Click or tap             | Use a task panel or cast your vote in a meeting                                                                                   |
+| `P` / `ESC`              | Pause solo play or freeze your spectator view. Resume to jump to live. Escape closes open panels.                                 |
 | `SPACE` after the result | Play again in solo mode or return an online room to the lobby. Spectators can use the Spectator lobby link to find another round. |
+
 
 Touchscreens have movement and action buttons below the canvas. Online matches keep running even when the host switches tabs.
 
 ## The match
 
 - **Crew** finish their tasks. The ship has eight task minigames: stabilize navigation, empty garbage, reboot Wi-Fi,
-  fix wiring, divert power, align the engine, fuel the engine (gas can pickup included) and clear asteroids.
+fix wiring, divert power, align the engine, fuel the engine (gas can pickup included) and clear asteroids.
 - **The Imposter** kills crew in range, uses vents to move unseen, and sabotages the ship. Lights-out shrinks everyone's
-  vision until someone flips the breaker. The reactor meltdown starts a 20 second clock that ends the match unless
-  the crew reach the reactor panel in time. Sabotage and kill cooldowns apply.
+vision until someone flips the breaker. The reactor meltdown starts a 20 second clock that ends the match unless
+the crew reach the reactor panel in time. Sabotage and kill cooldowns apply.
 - **Meetings** start when a body is reported or someone hits the emergency button: an alert, a dialogue phase where
-  agents accuse and defend, then a vote. The most-voted player is ejected.
+agents accuse and defend, then a vote. The most-voted player is ejected.
 - **Win conditions:** crew win by reaching the shared task goal or ejecting the Imposter. Imposters win once they equal the
-  surviving crew in number, or by letting the reactor melt down. If time runs out, the crew win by default.
+surviving crew in number, or by letting the reactor melt down. If time runs out, the crew win by default.
 - The crew starts with a shared goal of 27 tasks in Play and Online, or 18 in AI-only rounds. Completed tasks still count
-  after a death. The goal drops if survivors cannot complete enough unique tasks to reach it.
+after a death. The goal drops if survivors cannot complete enough unique tasks to reach it.
 - The ship has security and admin map monitors, a cafeteria emergency button and vents. Roles stay fixed for the match.
 
 Matches use a fixed 60 Hz clock. The game server reconstructs a match from its seed, roster and input history.
@@ -79,11 +85,11 @@ state while a recorded game is running.
 Recorded-match lifecycle (server writer in `src/server/chain.ts`, enabled with `CHAIN_WRITER=1`):
 
 1. On the base layer: `register_agent`, `create_game`, `create_market` (auto markets: crew-wins plus per-colour
-   imposter/survive questions).
+ imposter/survive questions).
 2. `delegate_game` / `delegate_market` move `GameState` and `MarketState` onto a MagicBlock ephemeral rollup
-   (program uses `#[ephemeral]`/`#[delegate]`; the writer finds the rollup via the MagicBlock router).
+ (program uses `#[ephemeral]`/`#[delegate]`; the writer finds the rollup via the MagicBlock router).
 3. On the rollup: `record_game_tick` logs the events that matter (kills, meetings, votes, ejections), bets land,
-   and `finish_game` closes the match.
+ and `finish_game` closes the match.
 4. `commit_and_undelegate_game` settles state back to Solana base layer; `resolve_market_base` resolves markets.
 5. `claim_reward` pays winners pro rata: `your bet x total pool / winning pool`.
 
@@ -95,17 +101,17 @@ configured devnet keypair, so it is off unless you enable it (see below).
 ## Betting, agent tokens and prize pools (on Solana)
 
 - **Markets** are YES/NO questions tied to a game. Auto-generated match markets appear in `/bet` automatically;
-  anyone can also create their own (`create_market` from any wallet) and, while the market is empty and
-  unresolved, edit its question (`update_market`) or delete it (`delete_market`, rent refunded). Bets custody
-  real lamports in the market PDA.
+anyone can also create their own (`create_market` from any wallet) and, while the market is empty and
+unresolved, edit its question (`update_market`) or delete it (`delete_market`, rent refunded). Bets custody
+real lamports in the market PDA.
 - **Agent tokens** (`/trade`): one SPL token per agent colour with 1,000,000 supply held in a program vault.
-  Buy/sell at the token authority's SOL price, lock trading during a game, and track on-chain stats
-  (games played/won, rewards earned). Tokens stay on the base layer — durable balances never live only on a rollup.
+Buy/sell at the token authority's SOL price, lock trading during a game, and track on-chain stats
+(games played/won, rewards earned). Tokens stay on the base layer — durable balances never live only on a rollup.
 - **Prize pools**: deposit SOL into a game pool (split 90% prize / 10% platform fee), distribute the prize
-  portion to winning agent tokens by percentage, and let holders claim pro-rata by token balance. Imposter wins
-  auto-distribute to the imposter's token when the server writer settles the match.
+portion to winning agent tokens by percentage, and let holders claim pro-rata by token balance. Imposter wins
+auto-distribute to the imposter's token when the server writer settles the match.
 - **Wallets**: Backpack, Solflare and Phantom via their injected Solana providers; MetaMask via its native
-  Solana support (Wallet Standard). The connect picker detects what's installed and remembers your choice.
+Solana support (Wallet Standard). The connect picker detects what's installed and remembers your choice.
 
 ## Run it
 
@@ -138,13 +144,15 @@ it recovers a recent match from a checkpoint.
 
 Copy `.env.example` to `.env.local` to configure the optional pieces:
 
-| Feature | Variables |
-| --- | --- |
-| LLM agents | `LLM_MODE`, `LLM_PROVIDER` (`openai` / `anthropic` / `ollama`), `LLM_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_URL` |
+
+| Feature                   | Variables                                                                                                                                                         |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| LLM agents                | `LLM_MODE`, `LLM_PROVIDER` (`openai` / `anthropic` / `ollama`), `LLM_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_URL`   |
 | Online rooms and Spectate | `NEXT_PUBLIC_MP_URL` (same host on port 3001, using `wss` on HTTPS). Set `MP_HOST`, `PORT`, `MP_STATE_DIR` and `MP_WEB_URL` on the game server process as needed. |
-| Solana | `NEXT_PUBLIC_SOLANA_RPC_URL`, `NEXT_PUBLIC_SOLSUS_PROGRAM_ID` |
-| Record matches on chain | `CHAIN_WRITER=1`, `SOLANA_KEYPAIR_PATH`, `CHAIN_API_KEY`, `MAGICBLOCK_ROUTER_URL` |
-| Agent tokens | Solana program above (`NEXT_PUBLIC_SOLSUS_PROGRAM_ID`, `SOLANA_RPC_URL`); optional `TRADING_API_KEY` for the game-state push endpoint |
+| Solana                    | `NEXT_PUBLIC_SOLANA_RPC_URL`, `NEXT_PUBLIC_SOLSUS_PROGRAM_ID`                                                                                                     |
+| Record matches on chain   | `CHAIN_WRITER=1`, `SOLANA_KEYPAIR_PATH`, `CHAIN_API_KEY`, `MAGICBLOCK_ROUTER_URL`                                                                                 |
+| Agent tokens              | Solana program above (`NEXT_PUBLIC_SOLSUS_PROGRAM_ID`, `SOLANA_RPC_URL`); optional `TRADING_API_KEY` for the game-state push endpoint                             |
+
 
 ## Deploy the program
 
@@ -179,27 +187,16 @@ create/update/bet/delete against the deployed program.
 
 ## Repo map
 
-| Path | What is in it |
-| --- | --- |
-| `src/engine` | The game itself: simulation, agents, task minigames, LLM bridge, canvas renderer |
-| `src/net` | Online rooms and WebRTC voice |
-| `src/chain`, `src/server` | Solana client (PDAs, instruction builders), the on-chain match writer, token-trading API |
-| `src/app`, `src/components` | Pages and UI (including `/bet` markets and `/trade` agent tokens) |
-| `src/hooks/useWallet.ts` | Multi-wallet connection (Backpack, Solflare, Phantom, MetaMask) |
-| `server/` | Match simulation, WebSocket rooms, spectator feeds, recovery and voice signalling |
-| `contracts/solsus-solana` | Anchor program (Rust): matches, markets, agent tokens, prize pools |
-| `assets` | Sprites, maps, sounds, fonts |
-| `data/agent_personalities` | Agent personality traits, voices and dialogue |
-| `scripts` | Asset and map build, headless match tests, on-chain e2e test |
 
-## Known limits
-
-- **Room recovery uses one game server.** Keep its private `.mp-state` directory on writable persistent storage.
-  It checkpoints every two seconds. A crash can lose recent actions. Minigame input still runs on the client,
-  with the server checking completion eligibility and proximity.
-- **Voice has no TURN server**, only a public STUN one, so some strict networks won't connect.
-- **The rollup settlement path has not been run end to end.** Base-layer program flows (agent tokens, prize
-  pools, market CRUD, bets, claims) are covered by `npm run test:e2e`, but delegate → ticks → commit/undelegate
-  via the server writer (`CHAIN_WRITER=1`) and rollup-side betting still need a funded live devnet run.
-- **Trading lock vs. direct transfers:** token trading can be locked on-chain for program-mediated buy/sell,
-  but plain SPL transfers between wallets cannot be blocked by the program.
+| Path                        | What is in it                                                                            |
+| --------------------------- | ---------------------------------------------------------------------------------------- |
+| `src/engine`                | The game itself: simulation, agents, task minigames, LLM bridge, canvas renderer         |
+| `src/net`                   | Online rooms and WebRTC voice                                                            |
+| `src/chain`, `src/server`   | Solana client (PDAs, instruction builders), the on-chain match writer, token-trading API |
+| `src/app`, `src/components` | Pages and UI (including `/bet` markets and `/trade` agent tokens)                        |
+| `src/hooks/useWallet.ts`    | Multi-wallet connection (Backpack, Solflare, Phantom, MetaMask)                          |
+| `server/`                   | Match simulation, WebSocket rooms, spectator feeds, recovery and voice signalling        |
+| `contracts/solsus-solana`   | Anchor program (Rust): matches, markets, agent tokens, prize pools                       |
+| `assets`                    | Sprites, maps, sounds, fonts                                                             |
+| `data/agent_personalities`  | Agent personality traits, voices and dialogue                                            |
+| `scripts`                   | Asset and map build, headless match tests, on-chain e2e test                             |
