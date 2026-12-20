@@ -24,6 +24,24 @@ assert.equal(humanImposter.tasksDone, 1, "a crew task is credited even when the 
 humanImposter.taskCompleted("wires", "Blue");
 assert.equal(humanImposter.tasksDone, 1, "imposter tasks do not count");
 const openMap = { ...map, walls: [] };
+// A strategy that declines a crowded kill can return no movement when the
+// patrol route is empty. An eager fallback must not reverse that decision.
+const crowded = new Sim(openMap, { seed: 4, imposter: "Orange", preGameTicks: 0 });
+for (const c of crowded.allColours) {
+  if (c !== "Orange") crowded.humans.add(c);
+  Object.assign(crowded.ent(c), { x: 3000, y: 600 });
+}
+crowded.killCooldown = 0;
+assert.equal(crowded.observation("Orange").can_kill, true);
+assert.notEqual(new StrategicAgents(crowded).decideImposter("Orange")?.type, "KILL");
+Object.assign(crowded, { strategy: { decideImposter: () => null } });
+let fellBack = false;
+crowded.agents.get("Orange")!.getAction = obs => {
+  fellBack = true;
+  return obs.can_kill ? { type: "KILL", data: "Green" } : { type: "NONE" };
+};
+crowded.step();
+assert(fellBack && crowded.ent("Green").alive, "a fallback cannot kill in front of witnesses");
 const walking = new Sim(openMap, { seed: 4, imposter: "Blue", humans: ["Blue", "Black", "Brown", "Green", "Orange", "Pink", "Purple", "White", "Yellow"], preGameTicks: 0 });
 const walker = walking.ent("Red");
 walker.x = TASKS[0].pos[0] - 400; walker.y = TASKS[0].pos[1];
@@ -42,8 +60,8 @@ for (let i = 0; i < 1800 && detour.tasksDone === 0; i++) detour.step();
 assert.equal(detour.tasksDone, 1, "agent navigates around a wall to reach its objective");
 const shared = new Sim(map, {seed: 8, human: "Red", imposter: "Blue", preGameTicks: 0});
 const aiCrew = shared.allColours.filter(c => c !== "Red" && shared.role(c) === "CREW");
-for (let i = 0; i < 26; i++) shared.taskCompleted(`simulated-${i}`, aiCrew[i % aiCrew.length]);
+for (let i = 0; i < 26; i++) shared.taskCompleted(TASKS[Math.floor(i / aiCrew.length)].id, aiCrew[i % aiCrew.length]);
 assert.notEqual(shared.phase, "over", "human-game task goal does not resolve early");
-shared.taskCompleted("simulated-final", aiCrew[0]);
+shared.taskCompleted(TASKS[3].id, aiCrew[2]);
 assert.equal(shared.winner, "CREW", "AI crew can reach the shared goal without idle human input");
 console.log("strategic agent task checks passed");

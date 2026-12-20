@@ -19,6 +19,17 @@ Dependabot (`.github/dependabot.yml`) opens grouped weekly PRs for npm, cargo an
 `ephemeral-rollups-sdk` and `session-keys` are excluded on purpose: they define the program's ABI
 and are bumped by hand together with the encoding tests.
 
+## Dependency review
+
+The workflow uses GitHub's dependency comparison when available. If that API returns HTTP 403,
+the job reports a warning and compares the root npm lockfile to the PR base. It checks changed
+entries against the same licence denylist and blocks high or critical findings from `npm audit`.
+Missing licence metadata produces a warning. An unavailable audit report fails the job.
+
+This fallback covers the root npm project only. Changes to Cargo manifests, other package
+lockfiles, action references or Docker base images require GitHub dependency review. If the API
+stays unavailable, check the repository's Dependency graph setting and workflow access.
+
 ## Why the SBPF v3 check
 
 Devnet only accepts new deployments of SBPF v3 programs (`e_machine` 247, `e_flags` 3). Older
@@ -60,7 +71,7 @@ The default RPC is MagicBlock's devnet endpoint (`https://rpc.magicblock.app/dev
 
 ```bash
 docker run -p 3000:3000 --env-file .env.local ghcr.io/<owner>/sol-sus                      # web app
-docker run -p 3001:3001 -e PORT=3001 ghcr.io/<owner>/sol-sus node server/mp-server.mjs       # /online relay
+docker run -p 3001:3001 -e PORT=3001 -v solsus-games:/app/.mp-state ghcr.io/<owner>/sol-sus node server/mp-server.mjs  # Online and Spectate
 ```
 
 Server-only settings (`CHAIN_WRITER`, `SOLANA_KEYPAIR`, LLM keys, …) are read at run time; mount a

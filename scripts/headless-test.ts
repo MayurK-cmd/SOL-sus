@@ -33,7 +33,7 @@ for (let seed = 100; seed < 130; seed++) {
       if (s.toggleReactor("Red") === "sabotage") fp.sabotages++;
       else if (s.toggleLights("Red") === "sabotage") fp.sabotages++;
     }
-    if (n === 2000) s.taskCompleted("test");
+    if (n === 2000) s.taskCompleted("wifi");
     s.step();
   }
   if (s.phase !== "over") throw new Error(`freeplay seed ${seed} never finished`);

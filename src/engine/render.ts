@@ -4,6 +4,7 @@ import { Assets } from "./assets";
 import { Entity, Sim, frameCount } from "./sim";
 import { GAS_CAN_POS, GAS_CAN_RADIUS, TASKS, TaskUI } from "./tasks";
 import { REACTOR_TICKS, SABOTAGE_COOLDOWN } from "./sim";
+import { playerEvent } from "./public-events";
 
 export const FONT = '"RubikXB", "Rubik", Arial, sans-serif';
 const WHITE = "#fff";
@@ -25,6 +26,7 @@ export interface RenderView {
   tasks?: TaskUI | null;
   showMap?: boolean;
   paused?: boolean;
+  endPrompt?: string;
 }
 
 const font = (px: number) => `${px}px ${FONT}`;
@@ -53,6 +55,7 @@ export function render(ctx: CanvasRenderingContext2D, sim: Sim, a: Assets, view:
 
   if (sim.phase === "pregame") {
     drawPreGame(ctx, sim);
+    if (view.paused) drawPause(ctx, view);
     return hits;
   }
 
@@ -80,7 +83,8 @@ export function render(ctx: CanvasRenderingContext2D, sim: Sim, a: Assets, view:
     ctx.globalAlpha = 1;
   };
   const ents = sim.allColours.map((c) => sim.ent(c));
-  ents.filter((e) => !e.alive).forEach(draw);
+  // The corpse that can be reported is the only one that should be visible.
+  for (const body of sim.deadBodies) draw({ ...sim.ent(body.colour), x: body.x, y: body.y, alive: false });
   ents.filter((e) => e.alive).forEach(draw);
 
   for (const e of ents) {
@@ -107,13 +111,15 @@ export function render(ctx: CanvasRenderingContext2D, sim: Sim, a: Assets, view:
   }
   if (sim.phase === "meeting") drawMeeting(ctx, sim, view, hits);
   if (sim.phase === "eject") drawEject(ctx, sim);
-  if (view.paused) {
-    panel(ctx, 0, 0, WIDTH, HEIGHT, 0.7);
-    text(ctx, "PAUSED", WIDTH / 2, HEIGHT / 2 - 40, 42, WHITE, "center");
-    text(ctx, "P or ESC to resume", WIDTH / 2, HEIGHT / 2 + 20, 16, "rgb(180,180,180)", "center");
-  }
+  if (view.paused) drawPause(ctx, view);
   if (sim.phase === "over") drawGameOver(ctx, sim, view);
   return hits;
+}
+
+function drawPause(ctx: CanvasRenderingContext2D, view: RenderView) {
+  panel(ctx, 0, 0, WIDTH, HEIGHT, 0.7);
+  text(ctx, "PAUSED", WIDTH / 2, HEIGHT / 2 - 40, 42, WHITE, "center");
+  text(ctx, view.human ? "P or ESC to resume" : "P or ESC to return to live", WIDTH / 2, HEIGHT / 2 + 20, 16, WHITE, "center");
 }
 
 function drawPreGame(ctx: CanvasRenderingContext2D, sim: Sim) {
@@ -132,7 +138,7 @@ function drawPreGame(ctx: CanvasRenderingContext2D, sim: Sim) {
 function drawHud(ctx: CanvasRenderingContext2D, sim: Sim, view: RenderView) {
   const alive = sim.aliveColours();
   panel(ctx, 10, 10, 360, 125, 0.63);
-  text(ctx, view.human ? "YOU ARE " + view.human.toUpperCase() : "AUTONOMOUS AGENT MODE", 20, 15, 22, "rgb(255,200,50)");
+  text(ctx, view.human ? "YOU ARE " + view.human.toUpperCase() : view.revealImposter ? "AUTONOMOUS AGENT MODE" : "SPECTATING", 20, 15, 22, "rgb(255,200,50)");
   text(ctx, `Alive: ${alive.length}/${sim.allColours.length}`, 20, 45, 16, WHITE);
   const secs = Math.floor(sim.tick / 60);
   text(ctx, `Time: ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`, 200, 45, 16, WHITE);
@@ -146,10 +152,10 @@ function drawHud(ctx: CanvasRenderingContext2D, sim: Sim, view: RenderView) {
     text(ctx, `Following: ${tc}`, 20, 70, 16, WHITE);
   }
   if (role === "IMPOSTER" && showRole) {
-    const cd = sim.killCooldown > 0 ? `Kill CD: ${Math.ceil(sim.killCooldown / 60)}s` : view.human ? "Kill ready â€” ENTER near crew" : "Kill ready";
+    const cd = sim.killCooldown > 0 ? `Kill CD: ${Math.ceil(sim.killCooldown / 60)}s` : view.human ? "Kill ready — ENTER near crew" : "Kill ready";
     text(ctx, cd, 20, 93, 16, sim.killCooldown > 0 ? "rgb(255,100,100)" : "rgb(255,220,120)");
   }
-  text(ctx, view.human ? "WASD move Â· SPACE act Â· ENTER kill Â· TAB map" : "TAB camera Â· 1-9 pick agent", 20, 110, 16, "rgb(150,150,150)");
+  text(ctx, view.human ? "WASD move · SPACE act · TAB map" : "TAB camera · 1–9 or 0 pick agent", 20, 110, 16, "rgb(185,185,185)");
 
   // roster
   panel(ctx, WIDTH - 180, 10, 170, 22 * sim.allColours.length + 10, 0.55);
@@ -162,7 +168,13 @@ function drawHud(ctx: CanvasRenderingContext2D, sim: Sim, view: RenderView) {
   });
 
   // event log (the on-screen feed uses the last 6 non-vote lines)
-  const log = sim.eventLog.filter((e) => e.kind !== "speak" && e.kind !== "vote").slice(-6);
+  const log = [];
+  for (let i = sim.eventLog.length - 1; i >= 0 && log.length < 6; i--) {
+    const e = sim.eventLog[i];
+    if (e.kind === "speak" || e.kind === "vote") continue;
+    const visible = view.human && !sim.mirror ? playerEvent(e, view.human) : e;
+    if (visible) log.unshift(visible);
+  }
   if (log.length) {
     const h = 20 * log.length + 10;
     const y0 = HEIGHT - h - 10;
@@ -181,13 +193,13 @@ function drawMeeting(ctx: CanvasRenderingContext2D, sim: Sim, view: RenderView, 
     const rem = Math.max(0, Math.floor((MEETING_DIALOGUE_TICKS - sim.meetingTimer) / 60));
     text(ctx, `Time: ${rem}s`, WIDTH / 2, 74, 22, "rgb(255,200,50)", "center");
     let y = 120;
-    for (const m of sim.dialogueMessages.slice(-8)) {
+    for (const m of sim.dialogueMessages.slice(-10)) {
       text(ctx, `[${m.colour}]:`, 60, y, 22, COLOUR_RGB[m.colour]);
-      const msg = m.text.length < 45 ? m.text : m.text.slice(0, 42) + "...";
-      text(ctx, msg, 180, y + 4, 16, "rgb(220,220,220)");
-      y += 32;
+      const msg = m.text.length < 92 ? m.text : m.text.slice(0, 89) + "...";
+      text(ctx, msg, 194, y + 4, 18, "rgb(230,230,230)");
+      y += 39;
     }
-    const waiting = sim.aliveColours().filter((c) => !sim.spoken.has(c));
+    const waiting = sim.aliveColours().filter((c) => !sim.humans.has(c) && !sim.spoken.has(c));
     if (waiting.length) text(ctx, `Waiting: ${waiting.slice(0, 4).join(", ")}${waiting.length > 4 ? "..." : ""}`, 60, HEIGHT - 80, 16, "rgb(150,150,150)");
   } else {
     text(ctx, "VOTING", WIDTH / 2, 34, 42, WHITE, "center");
@@ -245,7 +257,7 @@ function drawGameOver(ctx: CanvasRenderingContext2D, sim: Sim, view: RenderView)
     const won = (crew && sim.role(view.human) === "CREW") || (!crew && sim.role(view.human) === "IMPOSTER");
     text(ctx, won ? "You won!" : "You lost.", WIDTH / 2, HEIGHT / 3 + 120, 22, won ? "rgb(100,255,100)" : "rgb(255,100,100)", "center");
   }
-  text(ctx, "SPACE = new match", WIDTH / 2, HEIGHT / 3 + 160, 16, "rgb(150,150,150)", "center");
+  text(ctx, view.endPrompt ?? "SPACE = new match", WIDTH / 2, HEIGHT / 3 + 160, 16, "rgb(215,215,215)", "center");
 }
 
 
@@ -310,7 +322,7 @@ function drawFreeplayHud(ctx: CanvasRenderingContext2D, sim: Sim, a: Assets, vie
     const goal = Math.max(1, sim.taskGoal);
     const done = Math.min(goal, sim.tasksDone);
     const col = done >= 5 ? "rgb(0,255,0)" : done < 2 ? "rgb(255,0,0)" : "rgb(135,206,235)";
-    bar(ctx, (WIDTH - 350) / 2, 10, done / goal, col, "Total Tasks Completed", done / goal >= 0.625 ? "#000" : WHITE);
+    bar(ctx, (WIDTH - 350) / 2, 10, done / goal, col, `Crew tasks: ${done} / ${goal}`, done / goal >= 0.625 ? "#000" : WHITE);
   }
 
   // crew task list (draw_missions_box)
@@ -322,11 +334,11 @@ function drawFreeplayHud(ctx: CanvasRenderingContext2D, sim: Sim, a: Assets, vie
       const done = tasks?.done.has(t.id);
       let title = t.title;
       if (t.id === "fuel" && !done) title += tasks?.hasGasCan ? " (have gas can)" : " (fetch gas can first)";
-      text(ctx, (done ? "âœ” " : "â€¢ ") + title, 20, 178 + i * 24, 14, done ? "rgb(100,255,100)" : WHITE);
+      text(ctx, (done ? "✓ " : "• ") + title, 20, 178 + i * 24, 14, done ? "rgb(100,255,100)" : WHITE);
     });
   }
 
-  // ability icons (bottom-right), dimmed on cooldown with seconds beneath â€” game.py display_*_icon
+  // Ability icons are dimmed on cooldown with seconds beneath them.
   const img = (k: string) => a.images[k];
   const icon = (k: string, x: number, y: number, secs: number) => {
     const i = img(secs > 0 ? k.replace(".png", "_dim.png") : k);
@@ -350,7 +362,7 @@ function drawFreeplayHud(ctx: CanvasRenderingContext2D, sim: Sim, a: Assets, vie
     text(ctx, "Crew: stand at the reactor panel and press SHIFT", WIDTH / 2, 94, 16, WHITE, "center");
     void REACTOR_TICKS;
   } else if (sim.night) {
-    text(ctx, "LIGHTS OUT â€” fix them at the breaker (CTRL)", WIDTH / 2, 56, 22, "rgb(255,220,120)", "center");
+    text(ctx, "LIGHTS OUT — fix them at the breaker (CTRL)", WIDTH / 2, 56, 22, "rgb(255,220,120)", "center");
   }
   void SABOTAGE_COOLDOWN;
 

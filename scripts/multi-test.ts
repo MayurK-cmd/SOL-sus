@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { SimpleAgent } from "../src/engine/agents";
 import { Sim } from "../src/engine/sim";
-import { NO_OF_MISSIONS } from "../src/engine/tasks";
+import { TASKS } from "../src/engine/tasks";
 const map = JSON.parse(readFileSync(new URL("../public/data/map.json", import.meta.url), "utf8"));
 const fail = (m: string) => { console.error("FAIL:", m); process.exit(1); };
 
@@ -19,9 +19,9 @@ if (s.ent("Blue").x <= bx) fail("Blue did not move");
 if (Math.abs(s.ent("Red").x - rx) > 1) fail("Red moved without input");
 
 // tasks: two human crew -> need 2 * NO_OF_MISSIONS
-for (let i = 0; i < NO_OF_MISSIONS; i++) s.taskCompleted("t" + i);
+for (const task of TASKS) s.taskCompleted(task.id, "Red");
 if (s.phase === "over") fail("won after only one player's worth of tasks");
-for (let i = 0; i < NO_OF_MISSIONS; i++) s.taskCompleted("u" + i);
+for (const task of TASKS) s.taskCompleted(task.id, "Blue");
 if (s.phase !== "over" || s.winner !== "CREW") fail("crew should win after all tasks");
 
 // meeting: both humans vote independently
@@ -59,4 +59,12 @@ for (const c of host.allColours) {
 const t0 = mirror.tick;
 mirror.step();
 if (mirror.tick !== t0) fail("mirror must not step");
+
+host.meetingCooldown = 0;
+host.startMeeting("Red");
+for (let i = 0; i < 400 && !host.spoken.size; i++) host.step();
+mirror.applySnapshot({ ...host.snapshot(), imposter: null });
+if (!mirror.spoken.size || mirror.spoken.size !== host.spoken.size) fail("waiting list disagrees with server");
+if (mirror.humans.size !== 2 || mirror.taskGoal !== host.taskGoal) fail("redacted role affected crew goal");
+if (mirror.allColours.some(c => mirror.role(c) === "IMPOSTER")) fail("participant mirror invented a role");
 console.log("multi-human OK");

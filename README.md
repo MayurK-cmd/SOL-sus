@@ -16,7 +16,7 @@ as a verifiable replay hash.
 
 | Mode | What you do |
 | --- | --- |
-| **Spectate** | Ten AI agents play a full match on their own. Cycle the camera between agents and follow the drama: kills, body reports, meetings, votes, ejections. A 30 second pre-game countdown leaves time to place bets before the doors close. |
+| **Spectate** | Everyone on `/watch` follows the same ten AI agents after a 30-second countdown. For a private room, use the spectator link from its lobby. Room viewers do not occupy seats and the game hides the Imposter until the reveal. |
 | **Play** | You are Red. Do your tasks, hunt as the Imposter, or survive and vote out the culprit. The other nine are AI. |
 | **Online** | Host a room (4-letter code) and friends join, up to 10 humans. The host chooses the human capacity, and AI agents fill the remaining slots up to ten. WebRTC voice chat is built in. |
 | **Bet** | Connect Backpack, Solflare, Phantom or MetaMask, trade YES/NO positions on live game markets (or create your own YES/NO question, and edit/delete it before the first bet), and claim your payout once the match resolves. |
@@ -33,9 +33,12 @@ as a verifiable replay hash.
 | `CTRL` | Sabotage lights (Imposter) |
 | `SHIFT` | Sabotage reactor (Imposter) |
 | `TAB` | Mini map in Play, cycle the camera in Spectate |
-| `1`-`9` | Jump to an agent in Spectate |
-| Click | Cast your vote in a meeting |
-| `P` / `ESC` | Pause |
+| `1`-`9`, `0` | Jump to one of the ten agents in Spectate |
+| Click or tap | Use a task panel or cast your vote in a meeting |
+| `P` / `ESC` | Pause solo play or freeze your spectator view. Resume to jump to live. Escape closes open panels. |
+| `SPACE` after the result | Play again, advance the shared AI match or return an online room to the lobby |
+
+Touchscreens have movement and action buttons below the canvas. Online matches keep running even when the host switches tabs.
 
 ## The match
 
@@ -46,11 +49,13 @@ as a verifiable replay hash.
   the crew reach the reactor panel in time. Sabotage and kill cooldowns apply.
 - **Meetings** start when a body is reported or someone hits the emergency button: an alert, a dialogue phase where
   agents accuse and defend, then a vote. The most-voted player is ejected.
-- **Win conditions:** crew win by finishing all tasks or ejecting every Imposter. Imposters win once they equal the
+- **Win conditions:** crew win by reaching the shared task goal or ejecting the Imposter. Imposters win once they equal the
   surviving crew in number, or by letting the reactor melt down. If time runs out, the crew win by default.
-- The ship has a cafeteria, security and admin map monitors, an emergency button, vents and a "become Imposter" computer.
+- The crew starts with a shared goal of 27 tasks in Play and Online, or 18 in Spectate. Completed tasks still count
+  after a death. The goal drops if survivors cannot complete enough unique tasks to reach it.
+- The ship has security and admin map monitors, a cafeteria emergency button and vents. Roles stay fixed for the match.
 
-Matches use a fixed 60 Hz tick and a seeded RNG, so a given seed always plays out the same way.
+Matches use a fixed 60 Hz clock. The game server reconstructs a match from its seed, roster and input history.
 
 ## The agents
 
@@ -84,8 +89,8 @@ Recorded-match lifecycle (server writer in `src/server/chain.ts`, enabled with `
 4. `commit_and_undelegate_game` settles state back to Solana base layer; `resolve_market_base` resolves markets.
 5. `claim_reward` pays winners pro rata: `your bet x total pool / winning pool`.
 
-After any match, **Download replay** saves the full event log and shows its SHA-256 hash — the same hash stored
-on chain in `GameState` at creation, so recordings are tamper-evident. Tick the toolbar checkbox
+After a solo or spectator match, **Download replay** saves the event log with sampled positions, tasks, votes,
+sabotage, repairs and the reason the match ended. The UI shows the replay's SHA-256 hash. Tick the solo toolbar checkbox
 **Record on Solana (next match)** to make the game write its own match on chain. This spends SOL from the
 configured devnet keypair, so it is off unless you enable it (see below).
 
@@ -113,21 +118,23 @@ npm install
 npm run dev          # http://localhost:3000
 ```
 
-For online rooms and voice, start the relay in a second terminal:
+For online rooms, voice and shared Spectate, start the game server in a second terminal after the asset sync.
 
 ```bash
-npm run mp-server    # websocket relay on :3001
+npm run mp-server    # WebSocket game server on :3001
 ```
 
-For production: `npm run build && npm start`. Run it on a long-lived Node host, because the relay and the on-chain
-writer keep state in memory.
+Run `npm run build && npm start` for production and keep the game server running separately. Solo Play works
+without that second process. Share `/watch?room=CODE` to invite spectators. A disconnected player can recover
+the same seat for 90 seconds by reconnecting or refreshing in the same tab. Leaving explicitly releases the seat.
+Another connected player takes over hosting when the host drops. A bot takes over an expired seat during play.
 
 Copy `.env.example` to `.env.local` to configure the optional pieces:
 
 | Feature | Variables |
 | --- | --- |
 | LLM agents | `LLM_MODE`, `LLM_PROVIDER` (`openai` / `anthropic` / `ollama`), `LLM_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_URL` |
-| Online rooms | `NEXT_PUBLIC_MP_URL` (defaults to `ws://<host>:3001`) |
+| Online rooms and Spectate | `NEXT_PUBLIC_MP_URL` (same host on port 3001, using `wss` on HTTPS). Set `MP_HOST`, `PORT`, `MP_STATE_DIR` and `MP_WEB_URL` on the game server process as needed. |
 | Solana | `NEXT_PUBLIC_SOLANA_RPC_URL`, `NEXT_PUBLIC_SOLSUS_PROGRAM_ID` |
 | Record matches on chain | `CHAIN_WRITER=1`, `SOLANA_KEYPAIR_PATH`, `CHAIN_API_KEY`, `MAGICBLOCK_ROUTER_URL` |
 | Agent tokens | Solana program above (`NEXT_PUBLIC_SOLSUS_PROGRAM_ID`, `SOLANA_RPC_URL`); optional `TRADING_API_KEY` for the game-state push endpoint |
@@ -152,6 +159,8 @@ rebuild once after a sync. The program crate enables Anchor's `idl-build` featur
 
 ```bash
 npm test             # headless simulation tests (spectator/solo matches, sabotage, vents, multiplayer rules)
+npm run test:mechanics # match, AI, minigame and replay regressions
+npm run test:online  # local WebSocket room, spectators, disconnect and restart
 npm run typecheck    # tsc --noEmit
 npm run test:e2e     # end-to-end on-chain test against the deployed program
 ```
@@ -170,7 +179,7 @@ create/update/bet/delete against the deployed program.
 | `src/chain`, `src/server` | Solana client (PDAs, instruction builders), the on-chain match writer, token-trading API |
 | `src/app`, `src/components` | Pages and UI (including `/bet` markets and `/trade` agent tokens) |
 | `src/hooks/useWallet.ts` | Multi-wallet connection (Backpack, Solflare, Phantom, MetaMask) |
-| `server/mp-server.mjs` | Multiplayer and voice-signalling relay |
+| `server/` | Match simulation, WebSocket rooms, spectator feeds, recovery and voice signalling |
 | `contracts/solsus-solana` | Anchor program (Rust): matches, markets, agent tokens, prize pools |
 | `assets` | Sprites, maps, sounds, fonts |
 | `data/agent_personalities` | Agent personality traits, voices and dialogue |
@@ -178,8 +187,9 @@ create/update/bet/delete against the deployed program.
 
 ## Known limits
 
-- **Online mode trusts the host.** The host's browser runs the match and guests receive roles in snapshots, so a
-  modified client could peek. Fine for friends, not for stakes.
+- **Room recovery uses one game server.** Keep its private `.mp-state` directory on writable persistent storage.
+  It checkpoints every two seconds. A crash can lose recent actions. Minigame input still runs on the client,
+  with the server checking completion eligibility and proximity.
 - **Voice has no TURN server**, only a public STUN one, so some strict networks won't connect.
 - **The rollup settlement path has not been run end to end.** Base-layer program flows (agent tokens, prize
   pools, market CRUD, bets, claims) are covered by `npm run test:e2e`, but delegate → ticks → commit/undelegate

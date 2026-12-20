@@ -1,5 +1,4 @@
-// Voice chat (replaces game/server_voice.py + game/voice.py UDP relay): WebRTC audio mesh,
-// signalled through the multiplayer relay. Audio flows peer-to-peer; up to 8 players.
+// WebRTC audio stays peer-to-peer. The game server only relays signalling.
 import type { Room, RoomMsg } from "./room";
 
 const ICE: RTCConfiguration = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
@@ -9,15 +8,24 @@ export class VoiceMesh {
   private pcs = new Map<number, RTCPeerConnection>();
   private audios = new Map<number, HTMLAudioElement>();
   private pending = new Map<number, RTCIceCandidateInit[]>();
+  private members = new Set<number>();
+  private sessions = new Map<number, string>();
+  private retries = new Map<number, ReturnType<typeof setTimeout>>();
   private off: () => void;
+  private stopped = false;
   muted = false;
   deafened = false;
 
   constructor(private room: Room, private onPeers?: (ids: number[]) => void) {
-    this.off = room.on((m) => this.onMsg(m));
+    this.off = room.on((m) => {
+      if (m.kind !== "voice" || m.from == null || !this.local) return;
+      const id = m.from;
+      void this.onMsg(id, m).catch(() => {
+        if (this.sessions.get(id) === m.session) this.retry(id);
+      });
+    });
   }
 
-  /** connection state per peer (diagnostics / UI) */
   states(): Record<number, string> {
     return Object.fromEntries([...this.pcs].map(([id, pc]) => [id, pc.connectionState]));
   }
@@ -25,26 +33,24 @@ export class VoiceMesh {
   get active() { return !!this.local; }
 
   async start() {
-    this.local = await navigator.mediaDevices.getUserMedia({
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
-    for (const id of [...this.early]) await this.onMsg({ t: "to", kind: "voice", hello: true, from: id });
-    this.early.clear();
+    // The user may have left the room while the permission prompt was open.
+    if (this.stopped) { stream.getTracks().forEach((t) => t.stop()); return; }
+    this.local = stream;
   }
 
-  private greeted = new Set<number>();
-  private early = new Set<number>();
+  private signal(id: number, fields: Record<string, unknown>) {
+    if (this.local) this.room.send({ t: "to", to: id, kind: "voice", session: this.local.id, ...fields });
+  }
 
-  /** Called whenever the lobby/peer list changes: say hello to new peers, drop departed ones. */
-  async sync(peerIds: number[]) {
+  sync(peerIds: number[]) {
     if (!this.local) return;
-    for (const id of peerIds) {
-      if (id === this.room.id || this.greeted.has(id)) continue;
-      this.greeted.add(id);
-      this.room.send({ t: "to", to: id, kind: "voice", hello: true });
-    }
-    for (const id of [...this.pcs.keys()]) if (!peerIds.includes(id)) this.drop(id);
-    this.onPeers?.([...this.pcs.keys()]);
+    const members = new Set(peerIds.filter((id) => id !== this.room.id));
+    for (const id of this.members) if (!members.has(id)) this.drop(id);
+    for (const id of members) if (!this.members.has(id)) this.signal(id, { hello: true });
+    this.members = members;
   }
 
   setMuted(m: boolean) {
@@ -56,12 +62,19 @@ export class VoiceMesh {
     this.audios.forEach((a) => (a.muted = d));
   }
 
+  private updateCount() {
+    this.onPeers?.([...this.pcs].filter(([, pc]) => pc.connectionState === "connected").map(([id]) => id));
+  }
+
   private makePc(id: number) {
     const pc = new RTCPeerConnection(ICE);
     this.pcs.set(id, pc);
     this.local?.getTracks().forEach((t) => pc.addTrack(t, this.local!));
-    pc.onicecandidate = (e) => e.candidate && this.room.send({ t: "to", to: id, kind: "voice", cand: e.candidate.toJSON() });
+    pc.onicecandidate = (e) => {
+      if (e.candidate && this.pcs.get(id) === pc) this.signal(id, { cand: e.candidate.toJSON() });
+    };
     pc.ontrack = (e) => {
+      if (this.pcs.get(id) !== pc) return;
       let a = this.audios.get(id);
       if (!a) {
         a = new Audio();
@@ -73,43 +86,41 @@ export class VoiceMesh {
       void a.play().catch(() => {});
     };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === "failed" || pc.connectionState === "closed") this.drop(id);
+      if (this.pcs.get(id) !== pc) return;
+      if (pc.connectionState === "failed") return this.retry(id);
+      this.updateCount();
     };
     return pc;
   }
 
-  private async offer(id: number, pc: RTCPeerConnection) {
-    const o = await pc.createOffer();
-    await pc.setLocalDescription(o);
-    this.room.send({ t: "to", to: id, kind: "voice", sdp: pc.localDescription });
-  }
-
-  private async onMsg(m: RoomMsg) {
-    if (m.kind !== "voice" || m.from == null) return;
-    if (!this.local) {
-      if (m.hello) this.early.add(m.from); // peer was faster than our mic permission prompt
-      return;
-    }
-    const id = m.from;
-    if (m.hello) {
-      // peer is on voice: make sure they know we are too, then the lower id offers
-      if (!this.greeted.has(id)) { this.greeted.add(id); this.room.send({ t: "to", to: id, kind: "voice", hello: true }); }
-      if (!this.pcs.has(id)) {
-        const p = this.makePc(id);
-        if (this.room.id < id) await this.offer(id, p);
-        this.onPeers?.([...this.pcs.keys()]);
+  private async onMsg(id: number, m: RoomMsg) {
+    if (!this.members.has(id) || typeof m.session !== "string") return;
+    if (m.hello || m.ready) {
+      // Always acknowledge a live microphone. An earlier hello may have arrived
+      // before the peer enabled voice, in which case it was never received.
+      if (this.sessions.get(id) !== m.session || m.reset) this.drop(id);
+      this.sessions.set(id, m.session);
+      if (m.hello) this.signal(id, { ready: true });
+      if (this.room.id < id && !this.pcs.has(id)) {
+        const pc = this.makePc(id);
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        if (this.pcs.get(id) === pc) this.signal(id, { sdp: pc.localDescription });
       }
       return;
     }
+    if (this.sessions.get(id) !== m.session) return;
+    if (m.left) return this.drop(id);
     const pc = this.pcs.get(id) ?? this.makePc(id);
     if (m.sdp) {
       await pc.setRemoteDescription(m.sdp);
+      if (this.pcs.get(id) !== pc) return;
       for (const c of this.pending.get(id) ?? []) await pc.addIceCandidate(c).catch(() => {});
       this.pending.delete(id);
       if (m.sdp.type === "offer") {
-        const a = await pc.createAnswer();
-        await pc.setLocalDescription(a);
-        this.room.send({ t: "to", to: id, kind: "voice", sdp: pc.localDescription });
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        if (this.pcs.get(id) === pc) this.signal(id, { sdp: pc.localDescription });
       }
     } else if (m.cand) {
       if (pc.remoteDescription) await pc.addIceCandidate(m.cand).catch(() => {});
@@ -117,19 +128,37 @@ export class VoiceMesh {
     }
   }
 
+  private retry(id: number) {
+    this.drop(id);
+    if (!this.local || !this.members.has(id)) return;
+    this.retries.set(id, setTimeout(() => {
+      this.retries.delete(id);
+      this.signal(id, { hello: true, reset: true });
+    }, 2000));
+  }
+
   private drop(id: number) {
-    this.pcs.get(id)?.close();
+    clearTimeout(this.retries.get(id));
+    this.retries.delete(id);
+    this.sessions.delete(id);
+    this.pending.delete(id);
+    const pc = this.pcs.get(id);
     this.pcs.delete(id);
-    this.greeted.delete(id);
+    pc?.close();
     const a = this.audios.get(id);
     if (a) { a.srcObject = null; this.audios.delete(id); }
+    this.updateCount();
   }
 
   stop() {
+    this.stopped = true;
     this.off();
-    [...this.pcs.keys()].forEach((id) => this.drop(id));
+    for (const id of this.members) {
+      this.signal(id, { left: true });
+      this.drop(id);
+    }
+    this.members.clear();
     this.local?.getTracks().forEach((t) => t.stop());
     this.local = null;
-    this.greeted.clear();
   }
 }

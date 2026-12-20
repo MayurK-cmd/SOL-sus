@@ -24,7 +24,6 @@ export const UI_IMAGES = [
   "Tasks/Clear Asteroids/starship3.png", "Tasks/Clear Asteroids/laser.png", "Tasks/Clear Asteroids/score_box.png",
   "Tasks/Clear Asteroids/asteroid1.png", "Tasks/Clear Asteroids/asteroid2.png", "Tasks/Clear Asteroids/asteroid3.png",
   "Tasks/Clear Asteroids/asteroid4.png",
-  "Tasks/Become Imposter/cafe_computer_base.png", "Tasks/Become Imposter/check.png", "Tasks/Become Imposter/close.PNG",
   "Environment/light_350_med.png", "Environment/light_350_med_reactor.png",
   "UI/kill_icon.png", "UI/kill_icon_dim.png", "UI/emergency_icon.png", "UI/emergency_icon_dim.png",
   "UI/sabotage_icon.png", "UI/sabotage_icon_dim.png", "UI/light_bulb_icon.png", "UI/light_bulb_icon_dim.png",
@@ -45,17 +44,31 @@ export interface Assets {
 
 const BASE = "/assets";
 
+async function retry<T>(load: () => Promise<T>): Promise<T> {
+  try {
+    return await load();
+  } catch {
+    await new Promise(resolve => setTimeout(resolve, 300));
+    return load();
+  }
+}
+
 function loadImage(src: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
+  return retry(() => new Promise<HTMLImageElement>((resolve, reject) => {
     const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error(`failed to load ${src}`));
+    const timeout = setTimeout(() => reject(new Error("Image download timed out")), 15000);
+    img.onload = () => { clearTimeout(timeout); resolve(img); };
+    img.onerror = () => { clearTimeout(timeout); reject(new Error("Image download failed")); };
     img.src = src;
-  });
+  }));
 }
 
 export async function loadAssets(onProgress?: (done: number, total: number) => void): Promise<Assets> {
-  const mapData: MapData = await (await fetch("/data/map.json")).json();
+  const mapData: MapData = await retry(async () => {
+    const response = await fetch("/data/map.json", { signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error("Map download failed");
+    return response.json();
+  });
   const jobs: Promise<void>[] = [];
   let done = 0;
   let total = 1;
@@ -68,11 +81,13 @@ export async function loadAssets(onProgress?: (done: number, total: number) => v
   };
 
   const map = await track(loadImage(`${BASE}/Maps/map2.png`));
-  const miniMap = await track(loadImage(`${BASE}/Maps/mini_map.PNG`));
-  const adminMiniMap = await track(loadImage(`${BASE}/Maps/mini_map3.png`));
+  const miniMap = await track(loadImage(`${BASE}/Maps/mini_map.PNG`).catch(() => map));
+  const adminMiniMap = await track(loadImage(`${BASE}/Maps/mini_map3.png`).catch(() => miniMap));
   const images: Record<string, HTMLImageElement> = {};
   for (const k of UI_IMAGES) {
-    jobs.push(track(loadImage(`${BASE}/Images/${k}`)).then((img) => { images[k] = img; }));
+    jobs.push(track(loadImage(`${BASE}/Images/${k}`).catch(() => null)).then((img) => {
+      if (img) images[k] = img;
+    }));
   }
   const walk = {} as Assets["walk"];
   const dead = {} as Assets["dead"];
@@ -85,19 +100,30 @@ export async function loadAssets(onProgress?: (done: number, total: number) => v
       walk[c][d] = new Array(n);
       for (let i = 1; i <= n; i++) {
         jobs.push(
-          track(loadImage(`${BASE}/Images/Player/${c}/${lc}_${d}_walk/step${i}.png`)).then((img) => {
-            walk[c][d][i - 1] = img;
+          track(loadImage(`${BASE}/Images/Player/${c}/${lc}_${d}_walk/step${i}.png`).catch(() => null)).then((img) => {
+            if (img) walk[c][d][i - 1] = img;
           }),
         );
       }
     }
     jobs.push(
-      track(loadImage(`${BASE}/Images/Player/Dead/Dead${lc}.png`)).then((img) => {
-        dead[c] = img;
+      track(loadImage(`${BASE}/Images/Player/Dead/Dead${lc}.png`).catch(() => null)).then((img) => {
+        if (img) dead[c] = img;
       }),
     );
   }
   await Promise.all(jobs);
+  // Reuse a frame of the same colour if part of an animation failed to load.
+  for (const c of COLOURS) {
+    const directions = Object.values(walk[c]);
+    const fallback = directions.flat().find(Boolean);
+    if (!fallback) throw new Error("Player images unavailable");
+    for (const frames of directions) {
+      const still = frames.find(Boolean) ?? fallback;
+      for (let i = 0; i < frames.length; i++) frames[i] ??= still;
+    }
+    dead[c] ??= fallback;
+  }
   onProgress?.(total, total);
   return { map, miniMap, adminMiniMap, images, mapData, walk, dead };
 }
@@ -137,6 +163,7 @@ const LOOPING: SoundName[] = ["music", "crisis", "space"];
 
 export class Audio_ {
   private els = new Map<SoundName, HTMLAudioElement>();
+  private loops = new Set<SoundName>();
   muted = false;
 
   constructor() {
@@ -150,6 +177,7 @@ export class Audio_ {
     this.els.get("space")!.volume = 0.5;
   }
   play(n: SoundName) {
+    if (LOOPING.includes(n)) this.loops.add(n);
     if (this.muted) return;
     const a = this.els.get(n);
     if (!a) return;
@@ -157,6 +185,7 @@ export class Audio_ {
     a.play().catch(() => {});
   }
   stop(n: SoundName) {
+    this.loops.delete(n);
     const a = this.els.get(n);
     if (a) {
       a.pause();
@@ -166,9 +195,10 @@ export class Audio_ {
   setMuted(m: boolean) {
     this.muted = m;
     if (m) this.els.forEach((a) => a.pause());
-    else this.els.get("music")?.play().catch(() => {});
+    else this.loops.forEach(n => this.els.get(n)?.play().catch(() => {}));
   }
   stopAll() {
+    this.loops.clear();
     this.els.forEach((a) => {
       a.pause();
       a.currentTime = 0;
