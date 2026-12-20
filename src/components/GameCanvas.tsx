@@ -11,7 +11,8 @@ import {
   ADMIN_MAP, GAS_CAN_POS, GAS_CAN_RADIUS, SECURITY_MONITOR, TASKS, TaskUI,
 } from "~/engine/tasks";
 import TouchControls from "./TouchControls";
-import MatchLog from "./MatchLog";
+import Lobby, { GameLoading } from "./Lobby";
+import PlayerSidebar, { PlayerControls } from "./PlayerSidebar";
 import MatchSidebar from "./MatchSidebar";
 import { watchLive, type WatchStatus } from "~/net/spectate";
 import { BUILD_LLM_MODE } from "~/engine/llm-mode.generated";
@@ -420,6 +421,51 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
   };
   const showGame = started && (local || watchStatus === "live");
   const atResults = showGame && phase === "over";
+  const settings = local && (
+    <>
+      {String(BUILD_LLM_MODE) !== "off" && <label className="pill" title="Polish AI dialogue. Actions and votes stay local.">
+        <input type="checkbox" checked={llm} onChange={e => setLlm(e.target.checked)} /> LLM dialogue
+      </label>}
+      <label className="pill" title="Writes this match to Solana devnet via /api/chain (server needs CHAIN_WRITER=1 and a funded keypair). Applies from the next match.">
+        <input type="checkbox" checked={chain} onChange={e => setChain(e.target.checked)} /> Record on Solana (next match)
+      </label>
+    </>
+  );
+  const muteButton = (
+    <button className={started ? "btn small" : "btn ghost"} onClick={() => {
+      setMuted(!muted);
+      audio.current?.setMuted(!muted);
+    }}>
+      {muted ? "Unmute" : "Mute"}
+    </button>
+  );
+
+  if (local && !started) {
+    return (
+      <Lobby title="Solo match" backToPlay>
+        {!ready ? (
+          <GameLoading progress={progress} error={error} retry={() => window.location.reload()} />
+        ) : (
+          <>
+            <section className="lobby-panel solo-setup">
+              <div className="solo-intro">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="/assets/Images/Player/Red/red_down_walk/step1.png" alt="" width="56" height="76" />
+                <div>
+                  <h2>Play as Red</h2>
+                  <p>Finish tasks with the crew or outsmart them as the Imposter.</p>
+                </div>
+                <button className="btn" onClick={start}>Start</button>
+              </div>
+              <PlayerControls />
+              <p className="touch-hint">Use the buttons below the game to move, interact and open the map.</p>
+            </section>
+            <div className="room-actions solo-settings">{settings}{muteButton}</div>
+          </>
+        )}
+      </Lobby>
+    );
+  }
 
   return (
     <div className="gamewrap match-layout">
@@ -436,17 +482,6 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
             <h2>Could not load the game</h2>
             <p>The ship or player images could not be loaded. Check your connection and try again.</p>
             <button className="btn" onClick={() => window.location.reload()}>Retry</button>
-          </div>
-        )}
-        {ready && !started && (
-          <div className="overlay">
-            <h2>Play as Red</h2>
-            <p>
-              Reach the shared crew task goal or eject the Imposter. Use the touch controls or move with WASD. SPACE interacts, TAB shows the map, ENTER kills, ALT hops vents, CTRL and SHIFT control lights and reactor. P pauses.
-            </p>
-            <button className="btn" onClick={start}>
-              Start
-            </button>
           </div>
         )}
         {ready && started && !showGame && (
@@ -470,12 +505,7 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
         {showGame && mode === "watch" && <span className="pill" data-match-id={matchId}>
           {isPaused ? "Paused" : room ? `Room ${room}` : `Match #${matchId.slice(0, 6).toUpperCase()}`}
         </span>}
-        {local && String(BUILD_LLM_MODE) !== "off" && <label className="pill" title="Polish AI dialogue. Actions and votes stay local.">
-          <input type="checkbox" checked={llm} onChange={(e) => setLlm(e.target.checked)} /> LLM dialogue
-        </label>}
-        {local && <label className="pill" title="Writes this match to Solana devnet via /api/chain (server needs CHAIN_WRITER=1 and a funded keypair). Applies from the next match.">
-          <input type="checkbox" checked={chain} onChange={(e) => setChain(e.target.checked)} /> Record on Solana (next match)
-        </label>}
+        {settings}
         {chainStatus && <span className="pill">{chainStatus}</span>}
         {atResults && local && (
           <button className="btn small" onClick={newMatch}>Next match</button>
@@ -485,19 +515,10 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
             Download replay{replayHash ? ` · ${replayHash.slice(0, 10)}…` : ""}
           </button>
         )}
-        <button
-          className="btn small"
-          onClick={() => {
-            const m = !muted;
-            setMuted(m);
-            audio.current?.setMuted(m);
-          }}
-        >
-          {muted ? "Unmute" : "Mute"}
-        </button>
+        {muteButton}
       </div>
 
-      {mode === "watch" ? <MatchSidebar events={log} phase={phase} colours={sim.current?.allColours ?? []} active={showGame} matchId={matchId} marketAuthority={marketAuthority} /> : <MatchLog events={log} />}
+      {mode === "watch" ? <MatchSidebar events={log} phase={phase} colours={sim.current?.allColours ?? []} active={showGame} matchId={matchId} marketAuthority={marketAuthority} /> : <PlayerSidebar events={log} />}
     </div>
   );
 }

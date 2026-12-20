@@ -7,7 +7,7 @@ them current) and every workflow starts from a read-only token.
 
 | Workflow | Runs on | What it does | Blocks merge |
 | --- | --- | --- | --- |
-| `ci.yml` | PRs, `master`, merge queue | **web**: `npm ci`, asset sync, `tsc`, simulation tests, `next build`. **program**: `clippy -D warnings`, `cargo test`, `cargo build-sbf` (Agave 4.4.1), SBPF v3 check, `.so` artifact with SHA-256. | yes (`CI passed`) |
+| `ci.yml` | PRs, `master`, merge queue | Web checks run `npm ci`, generate the map and LLM mode, then run `tsc`, simulation tests and `next build`. Program checks run `clippy -D warnings`, `cargo test`, `cargo build-sbf` (Agave 4.4.1) and an SBPF v3 check, then publish a `.so` artifact with SHA-256. | yes (`CI passed`) |
 | `codeql.yml` | PRs, `master`, weekly | CodeQL `security-extended` for TypeScript and for the workflows | recommended |
 | `dependency-review.yml` | PRs | fails on a new dependency with a high-severity advisory or an incompatible licence | recommended |
 | `audit.yml` | weekly, lockfile changes | `npm audit` (fails on critical) and `cargo audit` of the program | no (scheduled) |

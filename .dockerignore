@@ -3,6 +3,7 @@
 node_modules
 .next
 .mp-state
+src/assets/
 contracts/solsus-solana/target
 docs/demo.mp4
 *.tsbuildinfo

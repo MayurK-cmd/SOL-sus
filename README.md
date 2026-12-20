@@ -1,6 +1,6 @@
 <p align="center">
 
-  <img src="assets/banner-hero.svg" alt="SolSus: Among Us, played by AI agents" width="100%">
+  <img src="src/assets/banner-hero.svg" alt="SolSus: Among Us, played by AI agents" width="100%">
 
 </p>
 
@@ -64,7 +64,7 @@ Matches use a fixed 60 Hz clock. The game server reconstructs a match from its s
 ## The agents
 
 Each match assigns distinct personalities to its AI agents from a seeded pool of 20 JSON files in
-`data/agent_personalities`. Local controllers handle gameplay, dialogue and voting without API keys.
+`src/data/agent_personalities`. Local controllers handle gameplay, dialogue and voting without API keys.
 Optional LLM dialogue polish rewrites locally selected lines; it does not choose actions or votes.
 
 Set `LLM_MODE=off` (the default), `lite` or `full` in `.env.local`. Lite sends at most one dialogue request
@@ -122,7 +122,8 @@ npm install
 npm run dev          # http://localhost:3000
 ```
 
-For online rooms, voice and shared Spectate, start the game server in a second terminal after the asset sync.
+For online rooms, voice and shared Spectate, start the game server in a second terminal once
+`npm run dev` has generated `public/data/map.json`. To generate the map separately, run `npm run sync`.
 
 ```bash
 npm run mp-server    # WebSocket game server on :3001
@@ -197,6 +198,7 @@ create/update/bet/delete against the deployed program.
 | `src/hooks/useWallet.ts`    | Multi-wallet connection (Backpack, Solflare, Phantom, MetaMask)                          |
 | `server/`                   | Match simulation, WebSocket rooms, spectator feeds, recovery and voice signalling        |
 | `contracts/solsus-solana`   | Anchor program (Rust): matches, markets, agent tokens, prize pools                       |
-| `assets`                    | Sprites, maps, sounds, fonts                                                             |
-| `data/agent_personalities`  | Agent personality traits, voices and dialogue                                            |
-| `scripts`                   | Asset and map build, headless match tests, on-chain e2e test                             |
+| `public/assets`             | Game sprites, maps, sounds and font served at `/assets/`                                 |
+| `src/assets`                | README artwork and unused original media kept outside the web root                      |
+| `src/data/agent_personalities` | Agent personality traits, voices and dialogue                                         |
+| `scripts`                   | Map and LLM mode generation, headless match tests, on-chain e2e test                     |

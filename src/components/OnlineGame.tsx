@@ -3,6 +3,7 @@
 // All seats, including the host, render the server's simulation. Only the local
 // minigame and input handlers run here, so suspending a tab cannot pause a room.
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Assets, Audio_, loadAssets } from "~/engine/assets";
 import { COLOURS, Colour, DT, HEIGHT, WIDTH } from "~/engine/constants";
@@ -13,7 +14,9 @@ import { ADMIN_MAP, GAS_CAN_POS, GAS_CAN_RADIUS, SECURITY_MONITOR, TASKS, TaskUI
 import { LobbyPlayer, Room, RoomMsg } from "~/net/room";
 import { VoiceMesh } from "~/net/voice";
 import TouchControls from "./TouchControls";
-import MatchLog from "./MatchLog";
+import PlayerSidebar from "./PlayerSidebar";
+import Lobby, { GameLoading } from "./Lobby";
+import RoomCodeForm from "./RoomCodeForm";
 
 const near = (e: { x: number; y: number }, p: [number, number], r: number) => Math.hypot(e.x - p[0], e.y - p[1]) <= r;
 type Stage = "menu" | "lobby" | "playing";
@@ -46,7 +49,8 @@ export default function OnlineGame() {
   const [stage, setStage] = useState<Stage>("menu");
   const [over, setOver] = useState(false);
   const [name, setName] = useState("Crewmate");
-  const [joinCode, setJoinCode] = useState("");
+  const roomParam = useSearchParams().get("room")?.trim();
+  const [invitedRoom, setInvitedRoom] = useState(roomParam);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   const [request, setRequest] = useState<Request | null>(null);
@@ -124,6 +128,7 @@ export default function OnlineGame() {
     clearMatch();
     setStage("menu");
     setListed(false);
+    if (!message) setInvitedRoom(undefined);
     setStatus("");
     setError(message);
     setRequest(null);
@@ -515,86 +520,136 @@ export default function OnlineGame() {
 
   const bots = Math.max(0, 10 - players.length);
   const voiceButton = (
-    <button className="btn small" disabled={!!status || voiceBusy} onClick={toggleVoice}>
+    <button className={stage === "playing" ? "btn small" : "btn ghost"} disabled={!!status || voiceBusy} onClick={toggleVoice}>
       {voiceBusy ? "Connecting microphone…" : voiceOn ? `Leave voice (${voicePeers} connected)` : stage === "lobby" ? "Join voice chat" : "Join voice"}
     </button>
   );
+  const spectatorLink = <Link href={`/watch?room=${code}`} target="_blank" rel="noopener noreferrer">Spectator link</Link>;
+
+  if (stage !== "playing") {
+    const waiting = stage === "lobby";
+    return (
+      <Lobby title={waiting ? "Waiting room" : "Online match"} backToPlay onExit={request ? () => leave() : undefined}>
+        {!ready ? (
+          <GameLoading progress={progress} error={error} retry={() => setLoadAttempt(n => n + 1)} />
+        ) : (
+          <>
+            {error && <p className="lobby-error" role="alert">{error}</p>}
+            {status && <p className="lobby-status" role="status">{status}</p>}
+            {stage === "menu" && !request && (
+              <>
+                <section className="lobby-panel online-setup">
+                  <label>Name
+                    <input value={name} maxLength={16} onChange={e => setName(e.target.value)} />
+                  </label>
+                  {invitedRoom ? (
+                    <RoomCodeForm action="join" initialCode={invitedRoom} onJoin={room => setRequest({ t: "join", room, name })} />
+                  ) : (
+                    <>
+                      <label>Player slots
+                        <select value={maxPlayers} onChange={e => setMaxPlayers(Number(e.target.value))}>
+                          {Array.from({ length: 10 }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
+                        </select>
+                      </label>
+                      <button className="btn" onClick={() => setRequest({ t: "create", name, maxPlayers })}>Host a game</button>
+                      <p>Slots include you. AI agents fill the rest of the ten-player crew.</p>
+                    </>
+                  )}
+                </section>
+                {!invitedRoom && <RoomCodeForm action="join" onJoin={room => setRequest({ t: "join", room, name })} />}
+              </>
+            )}
+            {waiting && (
+              <section className="lobby-panel waiting-room">
+                <div className="room-heading">
+                  <div>
+                    <p>Room code</p>
+                    <h2><code data-room-code={code}>{code}</code></h2>
+                  </div>
+                  <CopyRoomCode code={code} />
+                </div>
+                <div className="room-roster">
+                  <h2>Players <small>{players.length} / {maxPlayers}</small></h2>
+                  <ul>
+                    {players.map(p => (
+                      <li key={p.id}>
+                        <span>{p.name}{p.id === room.current?.id && " (you)"}</span>
+                        {p.host && <strong>Host</strong>}
+                        {p.connected === false && <small>Reconnecting…</small>}
+                      </li>
+                    ))}
+                  </ul>
+                  {bots > 0 && <p>{bots} AI agent{bots === 1 ? "" : "s"} will fill the remaining seats.</p>}
+                </div>
+                {isHost && (
+                  <div className="room-settings">
+                    <label><input type="checkbox" checked={listed} onChange={e => setListed(e.target.checked)} /> List this match for spectators</label>
+                    {(BUILD_LLM_MODE as string) !== "off" && (
+                      <label><input type="checkbox" checked={llmEnabled} onChange={e => setLlmEnabled(e.target.checked)} /> Use AI dialogue rewrites</label>
+                    )}
+                  </div>
+                )}
+                <div className="room-actions">
+                  {voiceButton}
+                  {isHost ? (
+                    <button className="btn" disabled={!!status} onClick={() => {
+                      setError(null);
+                      room.current?.send({ t: "start", llm: llmEnabled, listed });
+                    }}>Start match</button>
+                  ) : <p role="status">Waiting for the host to start…</p>}
+                </div>
+              </section>
+            )}
+            {request && (
+              <div className="room-actions room-footer">
+                {waiting && spectatorLink}
+                <button className="btn ghost" onClick={() => leave()}>{waiting ? "Leave room" : "Cancel"}</button>
+              </div>
+            )}
+          </>
+        )}
+      </Lobby>
+    );
+  }
+
   return (
-    <div className={stage === "playing" ? "gamewrap match-layout" : "gamewrap"}>
-      <div className="canvasbox" style={{ display: stage === "playing" ? undefined : "none" }}>
+    <div className="gamewrap match-layout">
+      <div className="canvasbox">
         <canvas ref={canvasRef} width={WIDTH} height={HEIGHT} onClick={onCanvasClick} />
         {status && <div className="overlay" role="status">{status}</div>}
       </div>
-      {stage === "playing" && !over && !status && <TouchControls mode="online" />}
+      {!over && !status && <TouchControls mode="online" />}
       {error && <p role="alert" style={{ color: "#ff8b8b", padding: "12px 0" }}>{error}</p>}
-      {stage !== "playing" && (
-        <div className="container" style={{ maxWidth: 560 }}>
-          <h2>Online multiplayer</h2>
-          {!ready && !error && (
-            <>
-              <p>Loading assets…</p>
-              <progress value={progress[0]} max={progress[1]} />
-            </>
-          )}
-          {!ready && error && <button className="btn" onClick={() => setLoadAttempt((n) => n + 1)}>Try again</button>}
-          {status && <p role="status">{status}</p>}
-          {ready && stage === "menu" && !request && (
-            <div className="card" style={{ display: "grid", gap: 10 }}>
-              <label>
-                Name <input value={name} maxLength={16} onChange={(e) => setName(e.target.value)} />
-              </label>
-              <label>Human player slots (including host) <select value={maxPlayers} onChange={(e) => setMaxPlayers(Number(e.target.value))}>{Array.from({ length: 10 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}</select></label>
-              <button className="btn" onClick={() => setRequest({ t: "create", name, maxPlayers })}>Host a game</button>
-              <div>
-                <input placeholder="ROOM CODE" aria-label="Room code" value={joinCode} maxLength={4} onChange={(e) => setJoinCode(e.target.value.trim().toUpperCase())} />
-                <button className="btn small" onClick={() => setRequest({ t: "join", room: joinCode, name })} disabled={joinCode.length !== 4}>Join</button>
-              </div>
-              <p>AI agents fill empty slots. If the connection drops, this tab will try to recover your seat.</p>
-            </div>
-          )}
-          {stage === "lobby" && (
-            <div className="card" style={{ display: "grid", gap: 10 }}>
-              <h3>Room <code>{code}</code></h3>
-              <ul>
-                {players.map((p) => (
-                  <li key={p.id}>
-                    {p.name}{p.host ? " (host)" : ""}{p.id === room.current?.id ? " — you" : ""}{p.connected === false ? " — reconnecting" : ""}
-                  </li>
-                ))}
-              </ul>
-              <p>Human players: {players.length} / {maxPlayers}</p>
-              {isHost && (BUILD_LLM_MODE as string) !== "off" && <label><input type="checkbox" checked={llmEnabled} onChange={(e) => setLlmEnabled(e.target.checked)} /> Use AI dialogue rewrites</label>}
-              <p>{bots} AI agent{bots === 1 ? "" : "s"} will fill the rest.</p>
-              {isHost && (
-                <label>
-                  <input type="checkbox" checked={listed} onChange={e => setListed(e.target.checked)} /> List this match for spectators
-                </label>
-              )}
-              {voiceButton}
-              {isHost ? (
-                <button className="btn" disabled={!!status} onClick={() => { setError(null); room.current?.send({ t: "start", llm: llmEnabled, listed }); }}>Start match</button>
-              ) : (
-                <p>Waiting for the host to start…</p>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
-      <div className="toolbar" style={{ flexWrap: "wrap" }}>
+      <div className="toolbar">
         <Link href="/" onClick={() => leave()}>← Home</Link>
-        {stage === "playing" && (
-          <>
-            {voiceButton}
-            {voiceOn && <button className="btn small" onClick={toggleMute}>{voiceMuted ? "Unmute mic (M)" : "Mute mic (M)"}</button>}
-            <span className="pill">Room {code}</span>
-            {over && <button className="btn small" onClick={rematch}>Return to lobby</button>}
-          </>
-        )}
-        {stage !== "menu" && <Link href={`/watch?room=${code}`} target="_blank" rel="noopener noreferrer">Spectator link</Link>}
-        {request && <button className="btn small ghost" onClick={() => leave()}>{stage === "menu" ? "Cancel" : "Leave room"}</button>}
+        {voiceButton}
+        {voiceOn && <button className="btn small" onClick={toggleMute}>{voiceMuted ? "Unmute mic (M)" : "Mute mic (M)"}</button>}
+        <span className="pill">Room {code}</span>
+        {over && <button className="btn small" onClick={rematch}>Return to lobby</button>}
+        {spectatorLink}
+        <button className="btn small ghost" onClick={() => leave()}>Leave room</button>
       </div>
-      {stage === "playing" && <MatchLog events={log} />}
+      <PlayerSidebar events={log} online />
     </div>
+  );
+}
+
+function CopyRoomCode({ code }: { code: string }) {
+  const [label, setLabel] = useState("Copy code");
+  useEffect(() => {
+    if (label === "Copy code") return;
+    const timer = setTimeout(() => setLabel("Copy code"), 2500);
+    return () => clearTimeout(timer);
+  }, [label]);
+
+  return (
+    <button className="btn ghost" aria-live="polite" onClick={async () => {
+      try {
+        await navigator.clipboard.writeText(code);
+        setLabel("Copied!");
+      } catch {
+        setLabel("Select the code to copy");
+      }
+    }}>{label}</button>
   );
 }

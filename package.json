@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "sync": "node scripts/sync-assets.mjs && node scripts/build-map.mjs",
+    "sync": "node scripts/build-llm-mode.mjs && node scripts/build-map.mjs",
     "predev": "npm run sync",
     "prebuild": "npm run sync",
     "dev": "next dev",

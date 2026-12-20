@@ -38,8 +38,7 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
-      # Copies game assets into public/ and builds public/data/map.json, which the tests read.
-      - name: Sync assets and map
+      - name: Generate the map and LLM mode
         run: npm run sync
 
       - name: Typecheck

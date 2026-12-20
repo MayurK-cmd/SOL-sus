@@ -1,31 +1,10 @@
-// Converts assets/Maps/map.tmx into public/data/map.json:
-// collision rectangles + spawn points (what game.py's new() reads).
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+// Convert the game's tile map into collision rectangles and spawn points.
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const root = join(here, "..");
-
-/** Resolve a path under `root` ignoring case for mixed-case asset subdirectories. */
-function resolveCase(rel) {
-  let cur = root;
-  for (const part of rel.split("/").filter(Boolean)) {
-    if (!existsSync(cur)) return null;
-    const entries = readdirSync(cur);
-    const hit = entries.find((e) => e === part) ?? entries.find((e) => e.toLowerCase() === part.toLowerCase());
-    if (!hit) return null;
-    cur = join(cur, hit);
-  }
-  return existsSync(cur) ? cur : null;
-}
-
-const tmxPath = resolveCase("assets/Maps/map.tmx");
-if (!tmxPath) {
-  console.error(`map.tmx not found under ${root} (looked for assets/Maps/map.tmx or Assets/Maps/map.tmx)`);
-  process.exit(1);
-}
-const tmx = readFileSync(tmxPath, "utf8");
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const tmx = readFileSync(join(root, "public", "assets", "Maps", "map.tmx"), "utf8");
 
 const header = tmx.match(/<map [^>]*width="(\d+)" height="(\d+)" tilewidth="(\d+)" tileheight="(\d+)"/);
 const [, tw, th, tileW, tileH] = header.map(Number);

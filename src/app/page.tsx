@@ -1,6 +1,5 @@
 import Link from "next/link";
 import ConnectWallet from "~/components/ConnectWallet";
-import PlayButton from "~/components/PlayButton";
 
 export default function Home() {
   return (
@@ -28,7 +27,9 @@ export default function Home() {
           </h1>
           <p>Play solo, team up with friends, or open the spectator lobby to see who’s playing now.</p>
           <div className="lp-cta">
-            <PlayButton />
+            <Link className="btn big" href="/play">
+              Play now
+            </Link>
             <Link className="btn big ghost" href="/watch">
               Spectate
             </Link>

@@ -6,7 +6,7 @@ const key = process.env.LLM_API_KEY || process.env.OPENAI_API_KEY;
 if (!key || !process.env.LLM_MODEL) throw new Error("Set LLM_MODEL and LLM_API_KEY before generating personalities.");
 const traits = ["aggression","taskFocus","suspicion","sociability","bravery","deceptionSkill","talkativeness","stubbornness"];
 const situations = ["reportBody","accuse","defend","agree","doubt","claimAlibi","skipVote","afterEjectionRight","afterEjectionWrong","idleBanter"];
-const dir = join(process.cwd(),"data","agent_personalities");
+const dir = join(process.cwd(), "src", "data", "agent_personalities");
 const ids = (await readdir(dir)).filter(name=>name.endsWith(".json")).map(name=>name.slice(0,-5)).sort();
 if (ids.length !== 20) throw new Error("Expected an existing pool of 20 personality files");
 const prompt = `Use exactly these IDs: ${ids.join(", ")}. Return JSON array of exactly 20 role-independent social deduction game personalities. Each has id (unique lowercase letters), name, description, traits with 0..1 values for ${traits.join(", ")}, voice with 3 to 5 short style instructions, and lines object with 6 or more short distinct lines for each of ${situations.join(", ")}. Lines may use {player}, {room}, {task}. Never reveal a role.`;
