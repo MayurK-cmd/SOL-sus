@@ -7,12 +7,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Assets, Audio_, loadAssets } from "~/engine/assets";
 import { COLOURS, Colour, DT, HEIGHT, WIDTH } from "~/engine/constants";
 import { BUILD_LLM_MODE } from "~/engine/llm-mode.generated";
-import { HitRegion, render } from "~/engine/render";
+import { HitRegion, observeCanvas, overlayPoint, render } from "~/engine/render";
 import { HumanInput, Sim, SimEvent, Snapshot } from "~/engine/sim";
 import { ADMIN_MAP, GAS_CAN_POS, GAS_CAN_RADIUS, SECURITY_MONITOR, TASKS, TaskUI } from "~/engine/tasks";
 import { LobbyPlayer, Room, RoomMsg } from "~/net/room";
 import { VoiceMesh } from "~/net/voice";
 import TouchControls from "./TouchControls";
+import MatchLog from "./MatchLog";
 
 const near = (e: { x: number; y: number }, p: [number, number], r: number) => Math.hypot(e.x - p[0], e.y - p[1]) <= r;
 type Stage = "menu" | "lobby" | "playing";
@@ -51,6 +52,7 @@ export default function OnlineGame() {
   const [request, setRequest] = useState<Request | null>(null);
   const [maxPlayers, setMaxPlayers] = useState(10);
   const [llmEnabled, setLlmEnabled] = useState(false);
+  const [listed, setListed] = useState(false);
   const [players, setPlayers] = useState<LobbyPlayer[]>([]);
   const [code, setCode] = useState("");
   const [isHost, setIsHost] = useState(false);
@@ -121,6 +123,7 @@ export default function OnlineGame() {
     saveSeat(null);
     clearMatch();
     setStage("menu");
+    setListed(false);
     setStatus("");
     setError(message);
     setRequest(null);
@@ -239,6 +242,7 @@ export default function OnlineGame() {
         }
         if (m.t !== "bcast") return;
         if (m.kind === "start") {
+          setListed(false);
           const assign = m.assign as Record<string, Colour>;
           const colour = assign?.[String(r.id)];
           if (!COLOURS.includes(colour)) return retry("No player colour was assigned.");
@@ -289,7 +293,7 @@ export default function OnlineGame() {
         } else if (m.kind === "ev") {
           const events = m.ev as SimEvent[];
           s.ingestEvents(events);
-          setLog((list) => [...list, ...events].slice(-25));
+          setLog((list) => [...list, ...events].slice(-60));
           if (!m.history) events.forEach(onSimEvent);
         }
       });
@@ -436,11 +440,17 @@ export default function OnlineGame() {
       drewMap = showMap.current;
       drewTask = !!tk.open;
       hits.current = render(ctx, s, assets.current!, {
-        cameraTarget: me.current, human: me.current, revealImposter: false, tasks: tk,
+        cameraTarget: me.current, human: me.current, tasks: tk,
         showMap: showMap.current, paused: false, endPrompt: "SPACE = return to the lobby",
       });
     };
     raf = requestAnimationFrame(frame);
+    const stopObserving = observeCanvas(canvas, () => {
+      // A resize clears the canvas, including the final frame after updates stop.
+      drawnSim = null;
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(frame);
+    });
 
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.tagName === "INPUT") return;
@@ -484,6 +494,7 @@ export default function OnlineGame() {
     window.addEventListener("blur", onBlur);
     return () => {
       cancelAnimationFrame(raf);
+      stopObserving();
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
@@ -493,9 +504,7 @@ export default function OnlineGame() {
   const onCanvasClick = (ev: React.MouseEvent<HTMLCanvasElement>) => {
     const s = sim.current;
     if (!s || status || !s.ent(me.current).alive) return;
-    const rc = ev.currentTarget.getBoundingClientRect();
-    const x = ((ev.clientX - rc.left) / rc.width) * WIDTH;
-    const y = ((ev.clientY - rc.top) / rc.height) * HEIGHT;
+    const { x, y } = overlayPoint(ev.currentTarget, ev.clientX, ev.clientY);
     if (s.phase === "playing" && tasks.current?.open && assets.current) return tasks.current.click(x, y, assets.current);
     if (s.phase !== "meeting" || s.meetingPhase !== 2) return;
     const h = hits.current.find((q) => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h);
@@ -511,7 +520,7 @@ export default function OnlineGame() {
     </button>
   );
   return (
-    <div className="gamewrap">
+    <div className={stage === "playing" ? "gamewrap match-layout" : "gamewrap"}>
       <div className="canvasbox" style={{ display: stage === "playing" ? undefined : "none" }}>
         <canvas ref={canvasRef} width={WIDTH} height={HEIGHT} onClick={onCanvasClick} />
         {status && <div className="overlay" role="status">{status}</div>}
@@ -556,9 +565,14 @@ export default function OnlineGame() {
               <p>Human players: {players.length} / {maxPlayers}</p>
               {isHost && (BUILD_LLM_MODE as string) !== "off" && <label><input type="checkbox" checked={llmEnabled} onChange={(e) => setLlmEnabled(e.target.checked)} /> Use AI dialogue rewrites</label>}
               <p>{bots} AI agent{bots === 1 ? "" : "s"} will fill the rest.</p>
+              {isHost && (
+                <label>
+                  <input type="checkbox" checked={listed} onChange={e => setListed(e.target.checked)} /> List this match for spectators
+                </label>
+              )}
               {voiceButton}
               {isHost ? (
-                <button className="btn" disabled={!!status} onClick={() => { setError(null); room.current?.send({ t: "start", llm: llmEnabled }); }}>Start match</button>
+                <button className="btn" disabled={!!status} onClick={() => { setError(null); room.current?.send({ t: "start", llm: llmEnabled, listed }); }}>Start match</button>
               ) : (
                 <p>Waiting for the host to start…</p>
               )}
@@ -580,18 +594,7 @@ export default function OnlineGame() {
         {stage !== "menu" && <Link href={`/watch?room=${code}`} target="_blank" rel="noopener noreferrer">Spectator link</Link>}
         {request && <button className="btn small ghost" onClick={() => leave()}>{stage === "menu" ? "Cancel" : "Leave room"}</button>}
       </div>
-      {stage === "playing" && (
-        <details className="chat" open>
-          <summary>Match log</summary>
-          <ul>
-            {log.map((e, i) => (
-              <li key={i} className={e.kind}>
-                <span>{Math.floor(e.tick / 60)}s</span> {e.text}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
+      {stage === "playing" && <MatchLog events={log} />}
     </div>
   );
 }

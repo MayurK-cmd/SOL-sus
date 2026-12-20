@@ -73,40 +73,11 @@ hosting and set appropriate provider spending limits.
 
 ## How it fits together
 
-The **gameplay simulation is off-chain TypeScript** (`src/engine/sim.ts`, no DOM access, runs identically in the
-browser and in headless tests). **Solana is the record, money and settlement layer** (Anchor program in
-`contracts/solsus-solana`), and **MagicBlock Ephemeral Rollups are the live execution layer** for match and market
-state while a recorded game is running.
+The authoritative multiplayer server runs the TypeScript game simulation. An optional experimental live-market service creates one Solana base-layer prediction per match: **Will the crew win?** The on-chain betting deadline passes before the game advances. After the game, the server submits its result and users can claim winnings. If the server does not resolve before the refund deadline, participants can claim refunds. The server is a trusted result authority; the chain does not independently verify the simulation.
 
-Recorded-match lifecycle (server writer in `src/server/chain.ts`, enabled with `CHAIN_WRITER=1`):
+Spectators can access predictions and persistent agent tokens in the match sidebar. Recent prediction claims are also available from the spectator lobby using browser-local history. Legacy market creation and betting and legacy solo chain recording are disabled; existing legacy claims remain available. Agent-token and prize-pool instructions remain on the base layer.
 
-1. On the base layer: `register_agent`, `create_game`, `create_market` (auto markets: crew-wins plus per-colour
-   imposter/survive questions).
-2. `delegate_game` / `delegate_market` move `GameState` and `MarketState` onto a MagicBlock ephemeral rollup
-   (program uses `#[ephemeral]`/`#[delegate]`; the writer finds the rollup via the MagicBlock router).
-3. On the rollup: `record_game_tick` logs the events that matter (kills, meetings, votes, ejections), bets land,
-   and `finish_game` closes the match.
-4. `commit_and_undelegate_game` settles state back to Solana base layer; `resolve_market_base` resolves markets.
-5. `claim_reward` pays winners pro rata: `your bet x total pool / winning pool`.
-
-After a solo or spectator match, **Download replay** saves the event log and shows its SHA-256 hash. For a recorded solo match, `finish_game` writes that replay hash on chain. Tick the solo toolbar checkbox
-**Record on Solana (next match)** to make the game write its own match on chain. This spends SOL from the
-configured devnet keypair, so it is off unless you enable it (see below).
-
-## Betting, agent tokens and prize pools (on Solana)
-
-- **Markets** are YES/NO questions tied to a game. Auto-generated match markets appear in `/bet` automatically;
-  anyone can also create their own (`create_market` from any wallet) and, while the market is empty and
-  unresolved, edit its question (`update_market`) or delete it (`delete_market`, rent refunded). Bets custody
-  real lamports in the market PDA.
-- **Agent tokens** (`/trade`): one SPL token per agent colour with 1,000,000 supply held in a program vault.
-  Buy/sell at the token authority's SOL price, lock trading during a game, and track on-chain stats
-  (games played/won, rewards earned). Tokens stay on the base layer — durable balances never live only on a rollup.
-- **Prize pools**: deposit SOL into a game pool (split 90% prize / 10% platform fee), distribute the prize
-  portion to winning agent tokens by percentage, and let holders claim pro-rata by token balance. Imposter wins
-  auto-distribute to the imposter's token when the server writer settles the match.
-- **Wallets**: Backpack, Solflare and Phantom via their injected Solana providers; MetaMask via its native
-  Solana support (Wallet Standard). The connect picker detects what's installed and remembers your choice.
+The live market path is experimental and has not been tested against a validator or audited. Do not use real funds until it is independently tested. Deployment configuration and current limitations are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## Run it
 

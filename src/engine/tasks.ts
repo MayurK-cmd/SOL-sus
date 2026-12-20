@@ -274,8 +274,6 @@ export class TaskUI {
     const s = this.s;
 
     if (o === "security" || o === "admin") {
-      ctx.fillStyle = "rgba(0,0,0,0.7)";
-      ctx.fillRect(0, 0, WIDTH, HEIGHT);
       extra.drawMiniMap(o === "admin");
       blit(a.images["UI/close.PNG"], WIDTH / 1.5 + 140, 30, 65, 65);
       return;
@@ -305,8 +303,6 @@ export class TaskUI {
       return;
     }
 
-    ctx.fillStyle = "rgba(0,0,0,0.7)";
-    ctx.fillRect(0, 0, WIDTH, HEIGHT);
     const base = W3 - 45;
     const close = (x: number, y: number, k: string) => blit(im(k), x, y, 65, 65);
 

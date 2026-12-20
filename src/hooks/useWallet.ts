@@ -294,12 +294,16 @@ export function useWallet() {
       const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash();
       const tx = new Transaction({ recentBlockhash: blockhash, feePayer: a.publicKey }).add(...ixs);
       const serialized = tx.serialize({ requireAllSignatures: false, verifySignatures: false });
+      const confirm = async (sig: string) => {
+        const result = await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
+        if (result.value.err) throw new Error(`Transaction ${sig} failed: ${JSON.stringify(result.value.err)}`);
+        return sig;
+      };
 
       if (a.legacyProvider?.signTransaction) {
         const signed = await a.legacyProvider.signTransaction(tx);
         const sig = await conn.sendRawTransaction(signed.serialize());
-        await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
-        return sig;
+        return confirm(sig);
       }
 
       const w = a.standardWallet;
@@ -309,14 +313,12 @@ export function useWallet() {
       if (signFeat?.signTransaction) {
         const [out] = await signFeat.signTransaction({ transaction: serialized, account });
         const sig = await conn.sendRawTransaction(out.signedTransaction);
-        await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
-        return sig;
+        return confirm(sig);
       }
       if (sendFeat?.signAndSendTransaction) {
         const [out] = await sendFeat.signAndSendTransaction({ transaction: serialized, account });
         const sig = typeof out.signature === "string" ? out.signature : encodeBase58(out.signature);
-        await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
-        return sig;
+        return confirm(sig);
       }
       throw new Error(`Wallet ${a.id} cannot sign Solana transactions`);
     },

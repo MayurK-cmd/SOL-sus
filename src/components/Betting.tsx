@@ -260,6 +260,7 @@ export default function Betting() {
           Watch a match →
         </Link>
       </div>
+      <p>Legacy markets are read-only; claims remain available. New match predictions are in the spectator sidebar.</p>
 
       <div className="stats-bar">
         <Stat label="Total Markets" value={markets ? String(list.length) : "-"} />
@@ -316,7 +317,7 @@ export default function Betting() {
             disabled={!publicKey}
             style={{ maxWidth: 200 }}
           />
-          <button className="bet-btn yes" disabled={!publicKey || busy === "create-market"} onClick={createMarket}>
+          <button className="bet-btn yes" disabled onClick={createMarket}>
             {busy === "create-market" ? "Creating..." : "Create Market"}
           </button>
         </div>
@@ -334,7 +335,8 @@ export default function Betting() {
           const tot = m.yesPool + m.noPool;
           const yPct = tot > 0n ? (Number(m.yesPool) * 100) / Number(tot) : 50;
           const hasBet = m.userYes > 0n || m.userNo > 0n;
-          const canClaim = m.resolved && !m.claimed && ((m.outcome && m.userYes > 0n) || (!m.outcome && m.userNo > 0n));
+          const winningPool = m.outcome ? m.yesPool : m.noPool;
+          const canClaim = m.resolved && !m.claimed && (winningPool === 0n ? hasBet : (m.outcome ? m.userYes > 0n : m.userNo > 0n));
           return (
             <div key={key(m)} className={"market-card" + (m.resolved ? " resolved" : "")}>
               <div className="market-header">
@@ -396,8 +398,8 @@ export default function Betting() {
                     onChange={(e) => setAmounts((a) => ({ ...a, [key(m)]: e.target.value }))}
                   />
                   <div className="bet-buttons">
-                    <button className="bet-btn yes" disabled={busy === key(m)} onClick={() => placeBet(m, true)}>Bet YES</button>
-                    <button className="bet-btn no" disabled={busy === key(m)} onClick={() => placeBet(m, false)}>Bet NO</button>
+                    <button className="bet-btn yes" disabled onClick={() => placeBet(m, true)}>Bet YES</button>
+                    <button className="bet-btn no" disabled onClick={() => placeBet(m, false)}>Bet NO</button>
                   </div>
                 </>
               ) : (

@@ -9,6 +9,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { PublicKey } from "@solana/web3.js";
+import { liveBetIx, liveClaimIx } from "../src/chain/live-market";
 import {
   DISC, agentPda, gamePda, claimIx, ixCommitAndUndelegate, ixCreateGame, ixCreateMarket,
   ixDelegateGame, ixDelegateMarket, ixFinishGame, ixRecordTick, placeBetIx, ixRegisterAgent,
@@ -83,8 +84,19 @@ check("pda market", marketPda(GAME, 3).toBase58(), expected.pda.market3);
 check("pda agent", agentPda("Red").toBase58(), expected.pda.agentRed);
 check("program id", (built.create_game as { programId?: PublicKey }).programId?.toBase58() ?? expected.programId, expected.programId);
 
-if (failures) {
-  console.error(`\n${failures} encoding mismatch(es)`);
-  process.exit(1);
+async function checkLiveInstructions() {
+  const id = "12121212-1212-1212-1212-121212121212";
+  const live = {
+    place_live_bet: await liveBetIx(id, authority, bettor, true, 123n),
+    claim_live_bet: await liveClaimIx(id, authority, bettor),
+  };
+  for (const [name, ix] of Object.entries(live)) {
+    check(`data ${name}`, hex(ix.data), expected.data[name]);
+    check(`accounts ${name}`, flags(ix), expected.accounts[name]);
+  }
+  if (failures) {
+    console.error(`\n${failures} encoding mismatch(es)`);
+    process.exitCode = 1;
+  } else console.log(`chain encoding OK — ${Object.keys(built).length + Object.keys(live).length} instructions match the program byte for byte`);
 }
-console.log(`chain encoding OK — ${Object.keys(built).length} instructions match the program byte for byte`);
+void checkLiveInstructions();

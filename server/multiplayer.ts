@@ -5,8 +5,14 @@ import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
 import type { MapData } from "../src/engine/sim";
 import { GameRoom, GRACE_MS, Peer, PUBLIC_MATCH, type SavedRoom } from "./rooms";
+import { LiveMarkets } from "./live-markets";
 
-export function startServer() {
+export function startServer({ aiMatch = false } = {}) {
+  const markets = process.env.LIVE_MARKETS === "1" ? new LiveMarkets(
+    process.env.SOLANA_RPC_URL ?? "https://api.devnet.solana.com",
+    process.env.SOLANA_KEYPAIR_PATH ?? (() => { throw new Error("SOLANA_KEYPAIR_PATH is required for LIVE_MARKETS"); })(),
+    process.env.NEXT_PUBLIC_SOLSUS_PROGRAM_ID ?? (() => { throw new Error("NEXT_PUBLIC_SOLSUS_PROGRAM_ID is required for LIVE_MARKETS"); })(),
+  ) : undefined;
   const port = Number(process.env.PORT || process.env.MP_PORT || 3001);
   const map: MapData = JSON.parse(readFileSync(join(__dirname, "../public/data/map.json"), "utf8"));
   const storage = process.env.MP_STATE_DIR || join(__dirname, "../.mp-state");
@@ -28,7 +34,7 @@ export function startServer() {
     catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") console.error("Room cleanup failed", e); }
   };
   const createRoom = (code: string, capacity: number) => {
-    const r = new GameRoom(code, capacity, map, persist, remove);
+    const r = new GameRoom(code, capacity, map, persist, remove, markets);
     rooms.set(code, r);
     return r;
   };
@@ -50,6 +56,9 @@ export function startServer() {
     }
   }
 
+  // Only the operator can request a standalone AI round. Restore an in-progress one first.
+  if (aiMatch && !rooms.has(PUBLIC_MATCH)) createRoom(PUBLIC_MATCH, 0).startAI();
+
   const newCode = () => {
     const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     let key: string;
@@ -61,10 +70,14 @@ export function startServer() {
   function receive(p: Peer, m: Record<string, any>) {
     if (m.t === "ping") return p.send({ t: "pong", ts: m.ts });
     if (m.t === "leave") return p.room?.disconnect(p, true);
-    if (p.room) {
-      if (m.t === "watch" && !p.seat && m.next === true) p.room.watch(p, true);
-      else p.room.message(p, m);
-      return;
+    if (p.room) return p.room.message(p, m);
+    if (m.t === "matches") {
+      const matches = [];
+      for (const room of rooms.values()) {
+        const match = room.liveMatch();
+        if (match) matches.push(match);
+      }
+      return p.send({ t: "matches", matches });
     }
     const code = String(m.room ?? "").trim().toUpperCase();
     const name = String(m.name ?? "").trim().slice(0, 16) || "Crewmate";
@@ -73,7 +86,12 @@ export function startServer() {
       return createRoom(newCode(), capacity).join(p, name);
     }
     if (m.t === "watch" && !code) {
-      return (rooms.get(PUBLIC_MATCH) ?? createRoom(PUBLIC_MATCH, 0)).watch(p, m.next === true);
+      if (typeof m.matchId === "string" && m.matchId) {
+        for (const room of rooms.values()) {
+          if (room.liveMatch()?.matchId === m.matchId) return room.watch(p, true);
+        }
+      }
+      return p.error("This match is no longer live.");
     }
     const room = rooms.get(code);
     if (m.t === "resume") {

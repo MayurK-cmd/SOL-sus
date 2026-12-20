@@ -21,6 +21,77 @@ declare_id!("697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB");
 pub mod solsus_solana {
     use super::*;
 
+    /// A base-layer escrow for a single match prediction. `match_id` is the
+    /// 16-byte UUID of the authoritative match. The authority is included in
+    /// the PDA so another wallet cannot squat on that match's address.
+    pub fn create_live_market(ctx: Context<CreateLiveMarket>, match_id: [u8; 16], closes_at: i64, refund_at: i64) -> Result<()> {
+        let now = Clock::get()?.unix_timestamp;
+        require!(closes_at > now && refund_at > closes_at, SolSusError::InvalidDeadline);
+        let m = &mut ctx.accounts.market;
+        m.authority = ctx.accounts.authority.key();
+        m.match_id = match_id;
+        m.closes_at = closes_at;
+        m.refund_at = refund_at;
+        m.status = 0;
+        m.bump = ctx.bumps.market;
+        Ok(())
+    }
+
+    pub fn place_live_bet(ctx: Context<PlaceLiveBet>, _match_id: [u8; 16], yes: bool, amount: u64) -> Result<()> {
+        let m = &mut ctx.accounts.market;
+        require!(m.status == 0 && Clock::get()?.unix_timestamp < m.closes_at, SolSusError::MarketClosed);
+        require!(amount > 0, SolSusError::ZeroAmount);
+        m.yes_pool.checked_add(m.no_pool).and_then(|total| total.checked_add(amount)).ok_or(SolSusError::Overflow)?;
+        anchor_lang::system_program::transfer(CpiContext::new(ctx.accounts.system_program.key(),
+            anchor_lang::system_program::Transfer { from: ctx.accounts.bettor.to_account_info(), to: m.to_account_info() }), amount)?;
+        let position = &mut ctx.accounts.position;
+        if position.bettor == Pubkey::default() { position.bettor = ctx.accounts.bettor.key(); position.bump = ctx.bumps.position; }
+        if yes {
+            m.yes_pool = m.yes_pool.checked_add(amount).ok_or(SolSusError::Overflow)?;
+            position.yes_amount = position.yes_amount.checked_add(amount).ok_or(SolSusError::Overflow)?;
+        } else {
+            m.no_pool = m.no_pool.checked_add(amount).ok_or(SolSusError::Overflow)?;
+            position.no_amount = position.no_amount.checked_add(amount).ok_or(SolSusError::Overflow)?;
+        }
+        Ok(())
+    }
+
+    /// Only the match authority can attest the outcome, and only after the
+    /// immutable betting deadline. A stalled authority cannot strand funds.
+    pub fn resolve_live_market(ctx: Context<ResolveLiveMarket>, _match_id: [u8; 16], outcome: bool) -> Result<()> {
+        let m = &mut ctx.accounts.market;
+        let now = Clock::get()?.unix_timestamp;
+        require!(m.status == 0 && now >= m.closes_at && now < m.refund_at, SolSusError::WrongStatus);
+        m.status = if outcome { 1 } else { 2 };
+        Ok(())
+    }
+
+    pub fn claim_live_bet(ctx: Context<ClaimLiveBet>, _match_id: [u8; 16]) -> Result<()> {
+        let m = &mut ctx.accounts.market;
+        let p = &mut ctx.accounts.position;
+        require!(!p.claimed, SolSusError::AlreadyClaimed);
+        let expired = m.status == 0 && Clock::get()?.unix_timestamp >= m.refund_at;
+        require!(m.status != 0 || expired, SolSusError::MarketNotResolved);
+        let winning = if m.status == 1 { m.yes_pool } else { m.no_pool };
+        let own = if m.status == 1 { p.yes_amount } else { p.no_amount };
+        let payout = if expired || winning == 0 {
+            p.yes_amount.checked_add(p.no_amount).ok_or(SolSusError::Overflow)?
+        } else {
+            let total = m.yes_pool.checked_add(m.no_pool).ok_or(SolSusError::Overflow)?;
+            u64::try_from((own as u128).checked_mul(total as u128).ok_or(SolSusError::Overflow)? / winning as u128).map_err(|_| SolSusError::Overflow)?
+        };
+        require!(payout > 0, SolSusError::NoBetOnWinningSide);
+        let info = m.to_account_info();
+        let remaining = info.lamports().checked_sub(payout).ok_or(SolSusError::InsufficientVaultSol)?;
+        require!(remaining >= Rent::get()?.minimum_balance(LiveMarket::LEN), SolSusError::InsufficientVaultSol);
+        let bettor = ctx.accounts.bettor.to_account_info();
+        let balance = bettor.lamports().checked_add(payout).ok_or(SolSusError::Overflow)?;
+        p.claimed = true;
+        **info.try_borrow_mut_lamports()? = remaining;
+        **bettor.try_borrow_mut_lamports()? = balance;
+        Ok(())
+    }
+
     // ── AGENT REGISTRY ────────────────────────────────────────
 
     /// Create AgentStats PDA. Idempotent across games.
@@ -80,6 +151,7 @@ pub mod solsus_solana {
     /// Call this on base layer after create_game confirms.
     /// Uses the #[delegate] struct macro — ctx.accounts.delegate_game_state(...)
     pub fn delegate_game(ctx: Context<DelegateGame>, game_id: u64) -> Result<()> {
+        require!(ctx.accounts.game_state.resolver == ctx.accounts.payer.key(), SolSusError::NotResolver);
         let id_bytes = game_id.to_le_bytes();
         let pda_seeds: &[&[u8]] = &[b"game", &id_bytes];
         ctx.accounts.delegate_game_state(
@@ -109,6 +181,7 @@ pub mod solsus_solana {
         data_json: String,
     ) -> Result<()> {
         let gs = &mut ctx.accounts.game_state;
+        require!(gs.resolver == ctx.accounts.authority.key(), SolSusError::NotResolver);
         require!(gs.status == GameStatus::Running, SolSusError::GameNotRunning);
         gs.tick_count += 1;
         emit!(GameTickEvent { game_id, tick: gs.tick_count, event_type, agent_colour, data_json });
@@ -125,6 +198,7 @@ pub mod solsus_solana {
         market_index: u8,
         question: String,
     ) -> Result<()> {
+        require!(false, SolSusError::MarketClosed);
         let m = &mut ctx.accounts.market_state;
         m.game_id = game_id;
         m.market_index = market_index;
@@ -145,6 +219,7 @@ pub mod solsus_solana {
         game_id: u64,
         market_index: u8,
     ) -> Result<()> {
+        require!(ctx.accounts.market_state.creator == ctx.accounts.payer.key(), SolSusError::NotResolver);
         let id_bytes = game_id.to_le_bytes();
         let pda_seeds: &[&[u8]] = &[b"market", &id_bytes, &[market_index]];
         ctx.accounts.delegate_market_state(
@@ -164,6 +239,7 @@ pub mod solsus_solana {
         yes: bool,
         amount_lamports: u64,
     ) -> Result<()> {
+        require!(false, SolSusError::MarketClosed);
         require!(!ctx.accounts.market_state.resolved, SolSusError::MarketAlreadyResolved);
         require!(amount_lamports > 0, SolSusError::ZeroAmount);
 
@@ -286,20 +362,28 @@ pub mod solsus_solana {
         let record = &mut ctx.accounts.bet_record;
         require!(!record.claimed, SolSusError::AlreadyClaimed);
 
-        let total_pool = market.yes_pool + market.no_pool;
+        let total_pool = market.yes_pool.checked_add(market.no_pool).ok_or(SolSusError::Overflow)?;
         let winning_pool = if market.outcome { market.yes_pool } else { market.no_pool };
-        require!(winning_pool > 0, SolSusError::EmptyPool);
-
         let user_bet = if market.outcome { record.yes_amount } else { record.no_amount };
-        require!(user_bet > 0, SolSusError::NoBetOnWinningSide);
-
-        let payout = (user_bet as u128)
-            .checked_mul(total_pool as u128).unwrap()
-            .checked_div(winning_pool as u128).unwrap() as u64;
+        let payout = if winning_pool == 0 {
+            record.yes_amount.checked_add(record.no_amount).ok_or(SolSusError::Overflow)?
+        } else {
+            require!(user_bet > 0, SolSusError::NoBetOnWinningSide);
+            let value = (user_bet as u128).checked_mul(total_pool as u128).ok_or(SolSusError::Overflow)?
+                .checked_div(winning_pool as u128).ok_or(SolSusError::Overflow)?;
+            u64::try_from(value).map_err(|_| SolSusError::Overflow)?
+        };
+        require!(payout > 0, SolSusError::ZeroAmount);
+        let market_info = market.to_account_info();
+        let minimum = Rent::get()?.minimum_balance(MarketState::LEN);
+        require!(market_info.lamports() >= payout.checked_add(minimum).ok_or(SolSusError::Overflow)?, SolSusError::InsufficientVaultSol);
 
         record.claimed = true;
-        **market.to_account_info().try_borrow_mut_lamports()? -= payout;
-        **ctx.accounts.bettor.to_account_info().try_borrow_mut_lamports()? += payout;
+        let remaining = market_info.lamports().checked_sub(payout).ok_or(SolSusError::Overflow)?;
+        **market_info.try_borrow_mut_lamports()? = remaining;
+        let bettor_info = ctx.accounts.bettor.to_account_info();
+        let balance = bettor_info.lamports().checked_add(payout).ok_or(SolSusError::Overflow)?;
+        **bettor_info.try_borrow_mut_lamports()? = balance;
 
         emit!(RewardClaimed {
             game_id: market.game_id,
@@ -870,6 +954,64 @@ impl PrizeClaim { pub const LEN: usize = 8 + 32 + 32 + 8 + 1; }
 //  INSTRUCTION CONTEXTS
 // ─────────────────────────────────────────────────────────────
 
+#[account]
+#[derive(Default)]
+pub struct LiveMarket {
+    pub authority: Pubkey,
+    pub match_id: [u8; 16],
+    pub closes_at: i64,
+    pub refund_at: i64,
+    pub yes_pool: u64,
+    pub no_pool: u64,
+    pub status: u8,
+    pub bump: u8,
+}
+impl LiveMarket { pub const LEN: usize = 8 + 32 + 16 + 8 + 8 + 8 + 8 + 1 + 1; }
+
+#[derive(Accounts)]
+#[instruction(match_id: [u8; 16])]
+pub struct CreateLiveMarket<'info> {
+    #[account(init, payer = authority, space = LiveMarket::LEN,
+        seeds = [b"live_market", authority.key().as_ref(), match_id.as_ref()], bump)]
+    pub market: Account<'info, LiveMarket>,
+    #[account(mut)] pub authority: Signer<'info>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+#[instruction(match_id: [u8; 16])]
+pub struct PlaceLiveBet<'info> {
+    #[account(mut, seeds = [b"live_market", authority.key().as_ref(), match_id.as_ref()], bump = market.bump, has_one = authority)]
+    pub market: Account<'info, LiveMarket>,
+    /// CHECK: checked against market authority and PDA seeds.
+    pub authority: UncheckedAccount<'info>,
+    #[account(init_if_needed, payer = bettor, space = BetRecord::LEN,
+        seeds = [b"live_position", market.key().as_ref(), bettor.key().as_ref()], bump)]
+    pub position: Account<'info, BetRecord>,
+    #[account(mut)] pub bettor: Signer<'info>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+#[instruction(match_id: [u8; 16])]
+pub struct ResolveLiveMarket<'info> {
+    #[account(mut, seeds = [b"live_market", authority.key().as_ref(), match_id.as_ref()], bump = market.bump, has_one = authority)]
+    pub market: Account<'info, LiveMarket>,
+    pub authority: Signer<'info>,
+}
+
+#[derive(Accounts)]
+#[instruction(match_id: [u8; 16])]
+pub struct ClaimLiveBet<'info> {
+    #[account(mut, seeds = [b"live_market", authority.key().as_ref(), match_id.as_ref()], bump = market.bump, has_one = authority)]
+    pub market: Account<'info, LiveMarket>,
+    /// CHECK: checked against market authority and PDA seeds.
+    pub authority: UncheckedAccount<'info>,
+    #[account(mut, seeds = [b"live_position", market.key().as_ref(), bettor.key().as_ref()], bump = position.bump, has_one = bettor)]
+    pub position: Account<'info, BetRecord>,
+    #[account(mut)] pub bettor: Signer<'info>,
+}
+
 #[derive(Accounts)]
 #[instruction(colour: String)]
 pub struct RegisterAgent<'info> {
@@ -1367,5 +1509,7 @@ pub enum SolSusError {
     #[msg("No agent tokens held")]         NoAgentTokens,
     #[msg("Invalid token state account")]  NotWritableTokenState,
     #[msg("Arithmetic overflow")]           Overflow,
+    #[msg("Invalid market deadline")]       InvalidDeadline,
+    #[msg("Market is closed")]             MarketClosed,
     #[msg("Caller does not own this agent record")] NotAgentAuthority,
 }
