@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import type { PlayerAction } from "~/engine/player-actions";
 
 const directions = [
   ["ArrowUp", "↑", "Move up"], ["ArrowLeft", "←", "Move left"],
@@ -12,7 +13,10 @@ function press(code: string, down: boolean) {
 }
 
 /** Map separate fingers to the same actions as the keyboard, including held fire. */
-export default function TouchControls({ mode }: { mode: "online" | "play" | "watch" }) {
+export default function TouchControls({ mode, actions = [] }: {
+  mode: "online" | "play" | "watch";
+  actions?: readonly PlayerAction[];
+}) {
   const active = useRef(new Map<number, string>());
   const pending = useRef(new Map<string, number>());
   const release = (id: number) => {
@@ -72,10 +76,7 @@ export default function TouchControls({ mode }: { mode: "online" | "play" | "wat
       <div className="touch-actions">
         {button(["Space", "Use / fire"])}
         {button(["Tab", "Map"])}
-        {button(["Enter", "Kill"])}
-        {button(["AltLeft", "Hop vent"])}
-        {button(["ControlLeft", "Lights"])}
-        {button(["ShiftLeft", "Reactor"])}
+        {actions.map(action => button([action.code, action.label]))}
         {button(["Escape", mode === "play" ? "Close / pause" : "Close"])}
       </div>
     </div>

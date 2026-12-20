@@ -25,6 +25,7 @@ export const UI_IMAGES = [
   "Tasks/Clear Asteroids/asteroid1.png", "Tasks/Clear Asteroids/asteroid2.png", "Tasks/Clear Asteroids/asteroid3.png",
   "Tasks/Clear Asteroids/asteroid4.png",
   "Environment/light_350_med.png", "Environment/light_350_med_reactor.png",
+  "Items/ventilation.png",
   "UI/kill_icon.png", "UI/kill_icon_dim.png", "UI/emergency_icon.png", "UI/emergency_icon_dim.png",
   "UI/sabotage_icon.png", "UI/sabotage_icon_dim.png", "UI/light_bulb_icon.png", "UI/light_bulb_icon_dim.png",
   "UI/map_button.png", "UI/close.PNG",

@@ -1,8 +1,9 @@
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import type WebSocket from "ws";
 import type { MapData, SimEvent, Snapshot } from "../src/engine/sim";
-import { FPS, type Colour } from "../src/engine/constants";
-import type { LiveMatch } from "../src/net/room";
+import { COLOURS, FPS, type Colour } from "../src/engine/constants";
+import { CrewLobby } from "../src/engine/crew-lobby";
+import type { LiveMatch, LobbyPlayer } from "../src/net/room";
 import { playerEvent } from "../src/engine/public-events";
 import { Match, type MatchRecord } from "./match";
 import { LiveMarkets } from "./live-markets";
@@ -13,6 +14,7 @@ export const GRACE_MS = 90_000;
 interface Seat {
   id: number;
   name: string;
+  colour: Colour | null;
   token: string;
   expires: number;
   peer?: Peer;
@@ -33,6 +35,8 @@ export class Peer {
   seat?: Seat;
   matchOnly = false;
   alive = true;
+  // A ready vote belongs to this connection, never to a saved seat.
+  ready = false;
   cursor = 0;
   constructor(readonly socket: WebSocket) {}
   send(message: object) {
@@ -49,6 +53,8 @@ export class GameRoom {
   private nextId = 1;
   readonly seats = new Map<number, Seat>();
   readonly watchers = new Set<Peer>();
+  private crew?: CrewLobby;
+  private hostOptions = { llm: false, listed: false };
   private game?: Match;
   private finalSent = false;
   private lastBroadcast = 0;
@@ -61,7 +67,9 @@ export class GameRoom {
 
   constructor(readonly code: string, readonly maxPlayers: number, private map: MapData,
               private persist: (room: GameRoom) => void, private remove: (room: GameRoom) => void,
-              private markets?: LiveMarkets) {}
+              private markets?: LiveMarkets) {
+    if (code !== PUBLIC_MATCH) this.crew = new CrewLobby(randomInt(2 ** 32));
+  }
 
   restore(saved: SavedRoom) {
     this.host = saved.host;
@@ -69,19 +77,21 @@ export class GameRoom {
     this.listed = saved.listed === true || this.code === PUBLIC_MATCH;
     for (const seat of saved.seats) {
       seat.expires ||= saved.savedAt + GRACE_MS;
+      seat.colour ??= null; // Checkpoints from before colour selection.
       this.seats.set(seat.id, seat);
     }
     if (saved.game) {
+      this.crew = undefined;
       this.game = Match.restore(this.map, saved.game);
       this.finalSent = this.game.sim.phase === "over" && !this.markets;
       this.lastBroadcast = this.game.record.steps;
-    }
+    } else this.refreshRoster();
   }
 
   save(): SavedRoom {
     return {
       code: this.code, maxPlayers: this.maxPlayers, host: this.host, nextId: this.nextId,
-      seats: [...this.seats.values()].map(({ id, name, token, expires }) => ({ id, name, token, expires })),
+      seats: [...this.seats.values()].map(({ id, name, colour, token, expires }) => ({ id, name, colour, token, expires })),
       game: this.game?.save(), listed: this.listed, savedAt: Date.now(),
     };
   }
@@ -89,7 +99,7 @@ export class GameRoom {
   join(peer: Peer, name: string) {
     if (this.game) return peer.error("Match already started");
     if (this.seats.size >= this.maxPlayers) return peer.error("Room is full");
-    const seat = { id: this.nextId++, name, token: randomUUID(), expires: 0 };
+    const seat = { id: this.nextId++, name, colour: null, token: randomUUID(), expires: 0 };
     this.seats.set(seat.id, seat);
     this.host ||= seat.id;
     this.attach(peer, seat);
@@ -115,6 +125,7 @@ export class GameRoom {
     seat.peer = peer;
     seat.expires = 0;
     if (!this.seats.get(this.host)?.peer) this.host = seat.id;
+    this.refreshRoster();
     this.persist(this);
     peer.send({ t: this.host === seat.id ? "created" : "joined", room: this.code,
       token: seat.token, host: this.host, hostId: this.host, id: seat.id });
@@ -127,12 +138,31 @@ export class GameRoom {
     yield* this.watchers;
   }
 
+  // A changed seat list requires fresh votes. Switching colours only
+  // withdraws the vote of the player who switched.
+  private refreshRoster(colourChange?: Peer) {
+    if (!this.crew) return;
+    if (colourChange) colourChange.ready = false;
+    else {
+      for (const { peer } of this.seats.values()) if (peer) peer.ready = false;
+    }
+    this.crew.setPlayers([...this.seats.values()]);
+  }
+
+  private everyoneReady() {
+    for (const { peer } of this.seats.values()) {
+      if (!peer?.ready || peer.socket.readyState !== 1) return false;
+    }
+    return this.seats.size > 0;
+  }
+
   private lobby() {
-    const players = [...this.seats.values()].map(s => ({
-      id: s.id, host: s.id === this.host, name: s.name, connected: !!s.peer,
+    const players: LobbyPlayer[] = [...this.seats.values()].map(s => ({
+      id: s.id, host: s.id === this.host, name: s.name, colour: s.colour, connected: !!s.peer, ready: !!s.peer?.ready,
     }));
+    const update = { t: "lobby", players, maxPlayers: this.maxPlayers, started: !!this.game, ...this.crew?.view() };
     for (const p of this.audience()) {
-      if (!p.matchOnly) p.send({ t: "lobby", players, maxPlayers: this.maxPlayers, started: !!this.game });
+      if (!p.matchOnly) p.send(update);
     }
   }
 
@@ -161,9 +191,9 @@ export class GameRoom {
   }
 
   private start(llm: boolean, listed: boolean) {
-    // The server locks and assigns the same roster synchronously, even when
-    // a join crossed the host's Start click in flight.
-    this.game = Match.create(this.map, [...this.seats.keys()], llm);
+    // Reuse the staged colours and cast, including random picks.
+    this.game = Match.create(this.map, [...this.seats.keys()], llm, this.crew?.assign, this.crew?.seed);
+    this.crew = undefined;
     this.listed = listed;
     this.finalSent = false;
     this.marketReady = false;
@@ -220,13 +250,35 @@ export class GameRoom {
     }
     const game = this.game;
     if (!game) {
-      if (m.t === "start" && seat.id === this.host) this.start(m.llm === true, m.listed === true);
+      if (m.t === "colour") {
+        const colour = m.colour;
+        if (colour !== null && !COLOURS.includes(colour)) return p.error("Invalid color.", "colour-invalid");
+        if (colour === seat.colour) return;
+        if (colour && [...this.seats.values()].some(s =>
+          s !== seat && (s.colour === colour || (s.peer?.ready && this.crew?.assign[s.id] === colour)))) {
+          return p.error("Another player has already chosen that color.", "colour-taken");
+        }
+        seat.colour = colour;
+        this.refreshRoster(p);
+        this.persist(this);
+        this.lobby();
+        return;
+      }
+      if (m.t === "ready" && typeof m.ready === "boolean" && p.ready !== m.ready) {
+        p.ready = m.ready;
+        if (p.ready && seat.id === this.host) this.hostOptions = { llm: m.llm === true, listed: m.listed === true };
+        this.crew?.advance(0, this.everyoneReady());
+        this.lobby();
+      }
       return;
     }
     if (m.matchId && m.matchId !== game.record.id) return;
     if (game.sim.phase === "over") {
       if (m.t === "rematch" && this.finalSent) {
         this.game = undefined;
+        this.listed = false;
+        this.crew = new CrewLobby(randomInt(2 ** 32));
+        this.refreshRoster();
         this.persist(this);
         this.lobby();
       }
@@ -261,6 +313,7 @@ export class GameRoom {
     }
     this.expire(Date.now());
     if (this.seats.size && !leave) {
+      this.refreshRoster();
       this.lobby();
       this.persist(this);
     }
@@ -287,12 +340,21 @@ export class GameRoom {
       this.remove(this);
     } else if (changed) {
       if (!this.seats.has(this.host)) this.host = this.seats.keys().next().value!;
+      this.refreshRoster();
       this.lobby();
       this.persist(this);
     }
   }
 
   advance(ticks: number) {
+    if (this.crew) {
+      if (!this.seats.size) return;
+      const allReady = this.everyoneReady();
+      const changed = this.crew.advance(ticks, allReady);
+      if (allReady && this.crew.done) this.start(this.hostOptions.llm, this.hostOptions.listed);
+      else if (changed) this.lobby();
+      return;
+    }
     const game = this.game;
     if (!game || this.finalSent) return;
     if (this.markets && (!this.marketReady || (game.sim.phase === "over" && !this.marketDone))) {

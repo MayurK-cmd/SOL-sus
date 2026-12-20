@@ -6,11 +6,13 @@ import { Assets, Audio_, loadAssets } from "~/engine/assets";
 import { Colour, DT, HEIGHT, WIDTH } from "~/engine/constants";
 import { HitRegion, observeCanvas, overlayPoint, render } from "~/engine/render";
 import { Sim, SimEvent } from "~/engine/sim";
-import { playerEvent } from "~/engine/public-events";
+import { playerEvent, shouldPlayKillSound } from "~/engine/public-events";
+import { playerActions, type PlayerAction } from "~/engine/player-actions";
 import {
   ADMIN_MAP, GAS_CAN_POS, GAS_CAN_RADIUS, SECURITY_MONITOR, TASKS, TaskUI,
 } from "~/engine/tasks";
 import TouchControls from "./TouchControls";
+import { SoloCrew, type SoloRound } from "./CrewRoster";
 import Lobby, { GameLoading } from "./Lobby";
 import PlayerSidebar, { PlayerControls } from "./PlayerSidebar";
 import MatchSidebar from "./MatchSidebar";
@@ -21,7 +23,6 @@ import { useAgentBrain } from "~/engine/llm";
 import { ChainRecorder } from "~/chain/recorder";
 
 export type GameMode = "watch" | "play";
-const HUMAN: Colour = "Red";
 const near = (e: { x: number; y: number }, p: [number, number], r: number) => Math.hypot(e.x - p[0], e.y - p[1]) <= r;
 function debugMatch(sim: Sim | null, tasks: TaskUI | null, matchId?: string) {
   if (process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_GAME_TEST === "1") {
@@ -34,7 +35,10 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
   const [progress, setProgress] = useState<[number, number]>([0, 1]);
   const [ready, setReady] = useState(false);
   const local = mode === "play";
-  const [started, setStarted] = useState(!local);
+  const [colour, setColour] = useState<Colour | null>(null);
+  const [actions, setActions] = useState<readonly PlayerAction[]>([]);
+  const [round, setRound] = useState<SoloRound | null>(null);
+  const started = !local || round !== null;
   const [retry, setRetry] = useState(0);
   const [watchStatus, setWatchStatus] = useState<WatchStatus>("connecting");
   const [watchError, setWatchError] = useState("");
@@ -67,9 +71,10 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
 
   const playEvent = useCallback((e: SimEvent) => {
     const au = audio.current;
-    if (e.kind === "kill") au?.play("kill");
+    const me = sim.current?.human ?? null;
+    if (shouldPlayKillSound(e, me)) au?.play("kill");
     if (e.kind === "meeting") au?.play(e.data?.body ? "body" : "alarm");
-    if (e.kind === "meeting" || e.kind === "win" || (e.kind === "kill" && e.data?.victim === HUMAN)) {
+    if (e.kind === "meeting" || e.kind === "win" || (e.kind === "kill" && e.data?.victim === me)) {
       if (tasks.current?.open) tasks.current.close();
       showMap.current = false;
     }
@@ -90,17 +95,25 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
     chainOn.current = chain;
   }, [chain]);
 
-  const newMatch = useCallback(() => {
+  const returnToLobby = useCallback(() => {
+    audio.current?.stopAll();
+    sim.current = null;
+    tasks.current = null;
+    setPhase("pregame");
+    setRound(null);
+  }, []);
+
+  const newMatch = useCallback(({ human, seed }: SoloRound) => {
     const a = assets.current!;
     const au = audio.current;
     setReplayHash(null);
     recorder.current = null;
     const s = new Sim(a.mapData, {
-      human: HUMAN,
+      human, seed,
       preGameTicks: 0,
       onEvent: (e) => {
         recorder.current?.event(e);
-        const visible = playerEvent(e, HUMAN);
+        const visible = playerEvent(e, human);
         if (visible) playEvent(visible);
         if (e.kind === "win" && s.imposter) {
           recorder.current?.end(e.data?.winner as "CREW" | "IMPOSTER", s.imposter, s.aliveColours());
@@ -108,6 +121,8 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
       },
     });
     sim.current = s;
+    setPhase(s.phase);
+    setActions(playerActions(s));
     if (chainOn.current) {
       recorder.current = new ChainRecorder(setChainStatus);
       recorder.current.start(s.allColours);
@@ -122,13 +137,13 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
     paused.current = false;
     setIsPaused(false);
     keys.current.clear();
-    camIdx.current = s.allColours.indexOf(HUMAN);
-    if (au && started) {
+    camIdx.current = s.allColours.indexOf(human);
+    if (au) {
       au.stopAll();
       au.play("music");
       au.play("start");
     }
-  }, [started, playEvent]);
+  }, [playEvent]);
 
   // Solo results are complete immediately. Spectators may receive the
   // unredacted event history after the final snapshot.
@@ -218,18 +233,19 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
     const s = sim.current!;
     const t = tasks.current!;
     const au = audio.current;
-    if (mode !== "play" || s.phase !== "playing" || t.open) return;
-    const me = s.ent(HUMAN);
+    const human = s.human;
+    if (!human || s.phase !== "playing" || t.open) return;
+    const me = s.ent(human);
     if (!me.alive) return;
-    const imp = s.role(HUMAN) === "IMPOSTER";
+    const imp = s.isActiveImposter(human);
 
     const prompt = s.humanPrompt();
     if (prompt.kind === "vent") {
-      s.toggleVent(HUMAN);
+      s.toggleVent(human);
       return;
     }
     if (prompt.kind === "emergency") {
-      if (s.pressEmergencyButton(HUMAN) === "cooldown") au?.play("kill_cooldown");
+      if (s.pressEmergencyButton(human) === "cooldown") au?.play("kill_cooldown");
       return;
     }
     if (near(me, SECURITY_MONITOR.pos, SECURITY_MONITOR.radius)) return t.openOverlay("security");
@@ -242,18 +258,19 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
     }
     const def = TASKS.find((d) => !t.done.has(d.id) && near(me, d.pos, d.radius));
     if (def) t.openTask(def.id);
-  }, [mode]);
+  }, []);
 
   // ---- game loop -----------------------------------------------------------
   useEffect(() => {
     if (!ready || !started) return;
-    if (local) newMatch();
+    if (round) newMatch(round);
     const canvas = canvasRef.current!;
     const ctx = canvas.getContext("2d")!;
     let raf = 0;
     let last = performance.now();
     let acc = 0;
     let lastPhase = "";
+    let lastActions: readonly PlayerAction[] | undefined;
     let stepSound = 0;
     let lastView: Sim | null = null;
     let lastFrame = "";
@@ -268,11 +285,12 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
       last = now;
 
       const k = keys.current;
+      const human = s.human;
       s.input.left = k.has("ArrowLeft") || k.has("KeyA");
       s.input.right = k.has("ArrowRight") || k.has("KeyD");
       s.input.up = k.has("ArrowUp") || k.has("KeyW");
       s.input.down = k.has("ArrowDown") || k.has("KeyS");
-      s.input.kill = k.has("Enter") || k.has("NumpadEnter");
+      s.input.kill = !!human && (k.has("Enter") || k.has("NumpadEnter")) && s.isActiveImposter(human) && !s.hidden.has(human);
       s.input.frozen = !!tk?.open;
 
       while (acc >= DT) {
@@ -280,7 +298,7 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
           s.step();
           tk.step(assets.current!);
           if (llmOn.current) brain.tick(s);
-          if (mode === "play" && s.phase === "playing" && (s.ent(HUMAN).vx || s.ent(HUMAN).vy) && ++stepSound % 14 === 0) audio.current?.play("step");
+          if (human && s.phase === "playing" && (s.ent(human).vx || s.ent(human).vy) && ++stepSound % 14 === 0) audio.current?.play("step");
         }
         acc -= DT;
       }
@@ -289,7 +307,13 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
         setPhase(s.phase);
       }
 
-      const human = mode === "play" ? HUMAN : null;
+      if (human) {
+        const nextActions = playerActions(s);
+        if (nextActions !== lastActions) {
+          lastActions = nextActions;
+          setActions(nextActions);
+        }
+      }
       const target = human ?? s.allColours[camIdx.current % s.allColours.length];
       if (!local) {
         // An incoming spectator frame can span multiple display refreshes.
@@ -300,7 +324,7 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
       }
       hits.current = render(ctx, s, assets.current!, {
         cameraTarget: target, human, tasks: tk, showMap: showMap.current, paused: paused.current,
-        endPrompt: room ? "Waiting for the host to start another round" : local ? undefined : "Return to the spectator lobby to watch another match",
+        endPrompt: room ? "Waiting for everyone to ready up" : local ? "SPACE = return to the lobby" : "Return to the spectator lobby to watch another match",
       });
     };
     raf = requestAnimationFrame(frame);
@@ -319,7 +343,7 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
       tk?.keyDown(e.code);
 
       if (s.phase === "over") {
-        if (local && e.code === "Space") newMatch();
+        if (local && e.code === "Space") returnToLobby();
         return;
       }
       if (e.code === "Escape" || e.code === "KeyP") {
@@ -358,20 +382,21 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
       }
 
       // ---- play mode ----
-      if (!tk) return;
-      if (e.code === "Tab" && !tk.open && s.ent(HUMAN).alive) {
+      const human = s.human;
+      if (!tk || !human || s.phase !== "playing" || !s.ent(human).alive) return;
+      if (e.code === "Tab" && !tk.open) {
         showMap.current = !showMap.current;
         audio.current?.play("pause");
       }
       if (e.code === "Space" && !tk.open) interact();
       if (e.code === "ControlLeft" || e.code === "ControlRight") {
-        if (s.toggleLights(HUMAN) === "denied") audio.current?.play("kill_cooldown");
+        if (s.toggleLights(human) === "denied") audio.current?.play("kill_cooldown");
       }
       if (e.code === "ShiftLeft" || e.code === "ShiftRight") {
-        if (s.toggleReactor(HUMAN) === "denied") audio.current?.play("kill_cooldown");
+        if (s.toggleReactor(human) === "denied") audio.current?.play("kill_cooldown");
       }
-      if (e.code === "AltLeft" || e.code === "AltRight") {
-        if (s.ventTeleport(HUMAN)) audio.current?.play("swap");
+      if ((e.code === "AltLeft" || e.code === "AltRight") && s.isActiveImposter(human)) {
+        if (s.ventTeleport(human)) audio.current?.play("swap");
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -395,10 +420,11 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
       window.removeEventListener("blur", onBlur);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, started, mode, newMatch, interact, local, room, matchId]);
+  }, [ready, started, mode, round, newMatch, returnToLobby, interact, local, room, matchId]);
 
   const onCanvasClick = (ev: React.MouseEvent<HTMLCanvasElement>) => {
-    if (paused.current || !sim.current || mode !== "play" || !sim.current.ent(HUMAN).alive) return;
+    const s = sim.current;
+    if (paused.current || !s?.human || !s.ent(s.human).alive) return;
     const { x, y } = overlayPoint(ev.currentTarget, ev.clientX, ev.clientY);
     if (tasks.current?.open && assets.current) {
       tasks.current.click(x, y, assets.current);
@@ -406,15 +432,11 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
     }
     const h = hits.current.find((q) => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h);
     if (h) {
-      sim.current?.humanVote(h.target);
+      s.humanVote(h.target);
       audio.current?.play("selected");
     }
   };
 
-  const start = () => {
-    setStarted(true);
-    if (local) audio.current?.play("music");
-  };
   const showGame = started && (local || watchStatus === "live");
   const atResults = showGame && phase === "over";
   const settings = local && (
@@ -444,15 +466,8 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
         ) : (
           <>
             <section className="lobby-panel solo-setup">
-              <div className="solo-intro">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src="/assets/Images/Player/Red/red_down_walk/step1.png" alt="" width="56" height="76" />
-                <div>
-                  <h2>Play as Red</h2>
-                  <p>Finish tasks with the crew or outsmart them as the Imposter.</p>
-                </div>
-                <button className="btn" onClick={start}>Start</button>
-              </div>
+              <SoloCrew colour={colour} onColour={setColour} onStart={setRound}
+                onReady={() => audio.current?.play("select")} />
               <PlayerControls />
               <p className="touch-hint">Use the buttons below the game to move, interact and open the map.</p>
             </section>
@@ -485,7 +500,7 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
             <h2>{watchStatus === "waiting" ? `Waiting for room ${room}` :
               watchStatus === "unavailable" ? "Live match unavailable" :
               watchStatus === "reconnecting" ? "Reconnecting…" : "Connecting to the match…"}</h2>
-            {watchStatus === "waiting" && <p>The match will appear when the host starts the round.</p>}
+            {watchStatus === "waiting" && <p>The match will appear when everyone is ready.</p>}
             {watchStatus === "unavailable" && <>
               <p>{watchError}</p>
               <button className="btn" onClick={() => setRetry(n => n + 1)}>Retry</button>
@@ -494,7 +509,7 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
         )}
       </div>
 
-      {showGame && !atResults && <TouchControls mode={mode} />}
+      {showGame && !atResults && <TouchControls mode={mode} actions={actions} />}
       <div className="toolbar">
         <Link href="/">← Home</Link>
         {!local && <Link href="/watch">Spectator lobby</Link>}
@@ -504,7 +519,7 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
         {settings}
         {chainStatus && <span className="pill">{chainStatus}</span>}
         {atResults && local && (
-          <button className="btn small" onClick={newMatch}>Next match</button>
+          <button className="btn small" onClick={returnToLobby}>Return to lobby</button>
         )}
         {atResults && replayReady && sim.current && (
           <button className="btn small ghost" style={{ marginLeft: 0 }} onClick={() => buildReplay(sim.current!).then(downloadReplay)}>
@@ -517,7 +532,7 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
       {mode === "watch" ? (
         <MatchSidebar events={spectatorLog} phase={phase} colours={sim.current?.allColours ?? []}
           active={showGame} matchId={matchId} marketAuthority={marketAuthority} />
-      ) : <PlayerSidebar />}
+      ) : <PlayerSidebar actions={actions} />}
     </div>
   );
 }

@@ -1,14 +1,14 @@
 // Headless port of game/autonomous_game.py (+ the bits of game.py it relies on:
 // map obstacles, spawn points, sprite physics). No DOM access in here.
 import {
-  AUTO_MEETING_INTERVAL, BODY_DETECT_RANGE, COLOURS, Colour, DIRECTIONS, DT, EJECT_TICKS,
+  AUTO_MEETING_INTERVAL, BODY_DETECT_RANGE, Colour, DIRECTIONS, DT, EJECT_TICKS,
   KILL_COOLDOWN, KILL_RANGE, MAX_GAME_TICKS, MEETING_ALERT_TICKS, MEETING_COOLDOWN,
   MEETING_DIALOGUE_TICKS, MEETING_VOTE_MIN_TICKS, MEETING_VOTE_TICKS, PLAYER_SPEED, PRE_GAME_TRADING_TICKS, SPRITE_H,
   SPRITE_W, Direction,
 } from "./constants";
 import { Action, AgentController, Observation, Role, SimpleAgent } from "./agents";
 import { Rng, choice, mulberry32, shuffle } from "./rng";
-import { assignPersonalities } from "./personalities";
+import { matchCast } from "./personalities";
 import { AI_TASK_QUOTA, StrategicAgents } from "./strategy";
 import { LIGHTS_FIX, NO_OF_MISSIONS, REACTOR_FIX, TASKS } from "./tasks";
 
@@ -210,25 +210,25 @@ export class Sim {
       frame: { up: 0, down: 0, left: 0, right: 0 }, moving: false,
     });
 
-    // 10 bot spawn objects each get a random colour; the Red bot is removed and
-    // Red becomes the camera-target "player" at a cafeteria spawn point.
-    const spawnColours = shuffle(r, [...COLOURS]);
+    // Reserve the cafeteria spawn for the selected solo colour. Server and
+    // autonomous matches keep the original seeded spawn order.
+    const player = this.human ?? "Red";
+    const { spawnColours, profiles } = matchCast(this.castSeed, player, r);
     this.map.botSpawns.forEach(([x, y], i) => {
       const c = spawnColours[i];
-      if (!c || c === "Red") return;
+      if (!c || c === player) return;
       this.entities.set(c, mk(c, x, y, choice(r, ["left", "right", "down", "up"] as const)));
     });
     const [px, py] = choice(r, this.map.playerSpawns);
-    this.entities.set("Red", mk("Red", px, py, "down"));
+    this.entities.set(player, mk(player, px, py, "down"));
 
-    this.allColours = ["Red", ...[...this.entities.keys()].filter((c) => c !== "Red")];
+    this.allColours = [player, ...[...this.entities.keys()].filter((c) => c !== player)];
     const pick = choice(r, this.allColours);
     this.imposter = this.forcedImposter && this.allColours.includes(this.forcedImposter) ? this.forcedImposter : pick;
 
-    const cast = assignPersonalities(mulberry32(this.castSeed ^ 0x7198f));
-    for (const [index, c] of this.allColours.entries()) {
+    for (const c of this.allColours) {
       const role: Role = c === this.imposter ? "IMPOSTER" : "CREW";
-      this.agents.set(c, new SimpleAgent(c, role, r, cast[index]));
+      this.agents.set(c, new SimpleAgent(c, role, r, profiles.get(c)));
     }
 
     if (this.preGameTicks > 0) this.phase = "pregame";
@@ -257,6 +257,9 @@ export class Sim {
   }
   role(c: Colour): Role {
     return this.agents.get(c)!.role;
+  }
+  isActiveImposter(c: Colour | null): boolean {
+    return c !== null && this.phase === "playing" && this.ent(c).alive && this.role(c) === "IMPOSTER";
   }
   aliveColours(): Colour[] {
     return this.allColours.filter((c) => this.ent(c).alive);
@@ -769,7 +772,7 @@ export class Sim {
 
   /** SPACE on a vent (imposter): hide / unhide. */
   toggleVent(c: Colour): boolean {
-    if (!this.freeplay || this.phase !== "playing" || this.role(c) !== "IMPOSTER" || !this.ent(c).alive) return false;
+    if (!this.freeplay || !this.isActiveImposter(c)) return false;
     if (this.ventCd > 0) return false;
     if (this.hidden.has(c)) {
       this.hidden.delete(c);
@@ -792,7 +795,7 @@ export class Sim {
 
   /** ALT while hidden: jump to another vent. */
   ventTeleport(c: Colour): boolean {
-    if (this.phase !== "playing" || !this.hidden.has(c) || this.ventCd > 0) return false;
+    if (!this.isActiveImposter(c) || !this.hidden.has(c) || this.ventCd > 0) return false;
     const [x, y] = choice(this.rng, this.map.ventTeleports);
     const e = this.ent(c);
     e.x = x;

@@ -1,6 +1,15 @@
+import type { Colour } from "../engine/constants";
+
 // One socket per connection attempt. Local close cancels pending operations silently
 // while an unexpected close notifies subscribers so they can restore their seat.
-export interface LobbyPlayer { id: number; name: string; host: boolean; connected: boolean }
+export interface LobbyPlayer {
+  id: number;
+  name: string;
+  host: boolean;
+  connected: boolean;
+  ready: boolean;
+  colour: Colour | null;
+}
 export interface LiveMatch {
   matchId: string;
   phase: Exclude<import("../engine/sim").Phase, "over">;

@@ -7,13 +7,18 @@ import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Assets, Audio_, loadAssets } from "~/engine/assets";
 import { COLOURS, Colour, DT, HEIGHT, WIDTH } from "~/engine/constants";
+import type { CrewView } from "~/engine/crew-lobby";
 import { BUILD_LLM_MODE } from "~/engine/llm-mode.generated";
 import { HitRegion, observeCanvas, overlayPoint, render } from "~/engine/render";
 import { HumanInput, Sim, SimEvent, Snapshot } from "~/engine/sim";
+import { playerActions, type PlayerAction } from "~/engine/player-actions";
+import { shouldPlayKillSound } from "~/engine/public-events";
 import { ADMIN_MAP, GAS_CAN_POS, GAS_CAN_RADIUS, SECURITY_MONITOR, TASKS, TaskUI } from "~/engine/tasks";
 import { LobbyPlayer, Room, RoomMsg } from "~/net/room";
 import { VoiceMesh } from "~/net/voice";
 import TouchControls from "./TouchControls";
+import ColourPicker from "./ColourPicker";
+import CrewRoster from "./CrewRoster";
 import PlayerSidebar from "./PlayerSidebar";
 import Lobby, { GameLoading } from "./Lobby";
 import RoomCodeForm from "./RoomCodeForm";
@@ -48,6 +53,7 @@ export default function OnlineGame() {
   const [progress, setProgress] = useState<[number, number]>([0, 1]);
   const [stage, setStage] = useState<Stage>("menu");
   const [over, setOver] = useState(false);
+  const [actions, setActions] = useState<readonly PlayerAction[]>([]);
   const [name, setName] = useState("Crewmate");
   const roomParam = useSearchParams().get("room")?.trim();
   const [invitedRoom, setInvitedRoom] = useState(roomParam);
@@ -58,6 +64,7 @@ export default function OnlineGame() {
   const [llmEnabled, setLlmEnabled] = useState(false);
   const [listed, setListed] = useState(false);
   const [players, setPlayers] = useState<LobbyPlayer[]>([]);
+  const [crew, setCrew] = useState<CrewView | null>(null);
   const [code, setCode] = useState("");
   const [isHost, setIsHost] = useState(false);
   const [voiceOn, setVoiceOn] = useState(false);
@@ -114,6 +121,7 @@ export default function OnlineGame() {
     hits.current = [];
     keys.current.clear();
     showMap.current = false;
+    setActions([]);
     setOver(false);
   }, []);
 
@@ -124,6 +132,7 @@ export default function OnlineGame() {
     room.current = null;
     saveSeat(null);
     clearMatch();
+    setCrew(null);
     setStage("menu");
     setListed(false);
     if (!message) setInvitedRoom(undefined);
@@ -141,7 +150,7 @@ export default function OnlineGame() {
   const onSimEvent = useCallback((e: SimEvent) => {
     const au = audio.current;
     if (!au) return;
-    if (e.kind === "kill") au.play("kill");
+    if (shouldPlayKillSound(e, me.current)) au.play("kill");
     else if (e.kind === "meeting") au.play(e.data?.body ? "body" : "alarm");
     else if (e.kind === "sabotage" && e.text.includes("REACTOR")) au.play("crisis");
     else if (e.kind === "fixed") au.stop("crisis");
@@ -214,6 +223,9 @@ export default function OnlineGame() {
           return;
         }
         if (m.t === "lobby") {
+          if (!m.started && (!Array.isArray(m.agents) || !m.assign)) {
+            return leave("This server needs an update before players can ready up.");
+          }
           const roster: LobbyPlayer[] = m.players;
           const player = roster.find((p) => p.id === r.id);
           if (!player) return retry("Your seat is missing from the roster.");
@@ -229,6 +241,7 @@ export default function OnlineGame() {
           }
           if (!m.started) {
             if (sim.current) clearMatch();
+            setCrew({ assign: m.assign, agents: m.agents, countdown: m.countdown });
             live = false;
             awaiting = false;
             retryCount = outageSince = 0;
@@ -278,6 +291,7 @@ export default function OnlineGame() {
           if (!snap.colours.includes(me.current)) return retry("Your character is missing.");
           if (awaiting || snap.tick !== s.tick) lastSnapshot = lastPacket;
           s.applySnapshot(snap);
+          setActions(playerActions(s));
           live = s.phase !== "over";
           if (s.phase !== "playing" || !s.ent(me.current).alive) {
             if (tasks.current?.open) tasks.current.close();
@@ -412,7 +426,9 @@ export default function OnlineGame() {
       const input: HumanInput = {
         left: k.has("ArrowLeft") || k.has("KeyA"), right: k.has("ArrowRight") || k.has("KeyD"),
         up: k.has("ArrowUp") || k.has("KeyW"), down: k.has("ArrowDown") || k.has("KeyS"),
-        kill: now < killUntil || k.has("Enter") || k.has("NumpadEnter"), frozen: !!tasks.current?.open,
+        kill: s.isActiveImposter(me.current) && !s.hidden.has(me.current)
+          && (now < killUntil || k.has("Enter") || k.has("NumpadEnter")),
+        frozen: !!tasks.current?.open,
       };
       const sig = JSON.stringify(input);
       if (sig !== lastIn || now - lastInAt > 400) {
@@ -468,15 +484,16 @@ export default function OnlineGame() {
       if (e.code === "Escape" && tk.open) tk.close();
       else if (!tk.open) {
         // A quick tap can otherwise send both edges between two server ticks.
-        if (e.code === "Enter" || e.code === "NumpadEnter") killUntil = performance.now() + 50;
+        const imposter = s.isActiveImposter(me.current);
+        if (imposter && (e.code === "Enter" || e.code === "NumpadEnter")) killUntil = performance.now() + 50;
         if (e.code === "Tab") {
           showMap.current = !showMap.current;
           audio.current?.play("pause");
         }
         if (e.code === "Space") interact();
-        if (e.code === "ControlLeft" || e.code === "ControlRight") act("lights");
-        if (e.code === "ShiftLeft" || e.code === "ShiftRight") act("reactor");
-        if (e.code === "AltLeft" || e.code === "AltRight") act("tp");
+        if ((imposter || s.night) && (e.code === "ControlLeft" || e.code === "ControlRight")) act("lights");
+        if ((imposter || s.reactorCritical) && (e.code === "ShiftLeft" || e.code === "ShiftRight")) act("reactor");
+        if (imposter && (e.code === "AltLeft" || e.code === "AltRight")) act("tp");
       }
       sendKeys(performance.now());
     };
@@ -515,7 +532,7 @@ export default function OnlineGame() {
     sendInput({ k: "vote", target: h.target });
   };
 
-  const bots = Math.max(0, 10 - players.length);
+  const seat = players.find(p => p.id === room.current?.id);
   const voiceButton = (
     <button className={stage === "playing" ? "btn small" : "btn ghost"} disabled={!!status || voiceBusy} onClick={toggleVoice}>
       {voiceBusy ? "Connecting microphone…" : voiceOn ? `Leave voice (${voicePeers} connected)` : stage === "lobby" ? "Join voice chat" : "Join voice"}
@@ -556,50 +573,47 @@ export default function OnlineGame() {
                 {!invitedRoom && <RoomCodeForm action="join" onJoin={room => setRequest({ t: "join", room, name })} />}
               </>
             )}
-            {waiting && (
+            {waiting && crew && (
               <section className="lobby-panel waiting-room">
                 <div className="room-heading">
                   <div>
                     <p>Room code</p>
                     <h2><code data-room-code={code}>{code}</code></h2>
                   </div>
-                  <CopyRoomCode code={code} />
+                  <div className="room-actions">
+                    <span>{players.length}/{maxPlayers} human slots</span>
+                    <CopyRoomCode code={code} />
+                  </div>
                 </div>
-                <div className="room-roster">
-                  <h2>Players <small>{players.length} / {maxPlayers}</small></h2>
-                  <ul>
-                    {players.map(p => (
-                      <li key={p.id}>
-                        <span>{p.name}{p.id === room.current?.id && " (you)"}</span>
-                        {p.host && <strong>Host</strong>}
-                        {p.connected === false && <small>Reconnecting…</small>}
-                      </li>
-                    ))}
-                  </ul>
-                  {bots > 0 && <p>{bots} AI agent{bots === 1 ? "" : "s"} will fill the remaining seats.</p>}
-                </div>
+                <ColourPicker
+                  value={seat?.colour ?? null}
+                  taken={players.filter(p => p.id !== seat?.id && (p.colour || p.ready)).map(p => crew.assign[p.id])}
+                  disabled={!!status || seat?.ready}
+                  onChange={colour => {
+                    setError(null);
+                    room.current?.send({ t: "colour", colour });
+                  }}
+                />
                 {isHost && (
                   <div className="room-settings">
-                    <label><input type="checkbox" checked={listed} onChange={e => setListed(e.target.checked)} /> List this match for spectators</label>
+                    <label><input type="checkbox" disabled={seat?.ready} checked={listed} onChange={e => setListed(e.target.checked)} /> List this match for spectators</label>
                     {(BUILD_LLM_MODE as string) !== "off" && (
-                      <label><input type="checkbox" checked={llmEnabled} onChange={e => setLlmEnabled(e.target.checked)} /> Use AI dialogue rewrites</label>
+                      <label><input type="checkbox" disabled={seat?.ready} checked={llmEnabled} onChange={e => setLlmEnabled(e.target.checked)} /> Use AI dialogue rewrites</label>
                     )}
                   </div>
                 )}
-                <div className="room-actions">
-                  {voiceButton}
-                  {isHost ? (
-                    <button className="btn" disabled={!!status} onClick={() => {
-                      setError(null);
-                      room.current?.send({ t: "start", llm: llmEnabled, listed });
-                    }}>Start match</button>
-                  ) : <p role="status">Waiting for the host to start…</p>}
-                </div>
+                <CrewRoster crew={crew} players={players} me={seat?.id ?? 0}
+                  disabled={!!status || !seat} onReady={ready => {
+                    setError(null);
+                    room.current?.send({ t: "ready", ready, llm: llmEnabled, listed });
+                    if (ready) audio.current?.play("select");
+                  }} />
               </section>
             )}
             {request && (
               <div className="room-actions room-footer">
                 {waiting && spectatorLink}
+                {waiting && voiceButton}
                 <button className="btn ghost" onClick={() => leave()}>{waiting ? "Leave room" : "Cancel"}</button>
               </div>
             )}
@@ -615,7 +629,7 @@ export default function OnlineGame() {
         <canvas ref={canvasRef} width={WIDTH} height={HEIGHT} onClick={onCanvasClick} />
         {status && <div className="overlay" role="status">{status}</div>}
       </div>
-      {!over && !status && <TouchControls mode="online" />}
+      {!over && !status && <TouchControls mode="online" actions={actions} />}
       {error && <p role="alert" style={{ color: "#ff8b8b", padding: "12px 0" }}>{error}</p>}
       <div className="toolbar">
         <Link href="/" onClick={() => leave()}>← Home</Link>
@@ -626,7 +640,7 @@ export default function OnlineGame() {
         {spectatorLink}
         <button className="btn small ghost" onClick={() => leave()}>Leave room</button>
       </div>
-      <PlayerSidebar online />
+      <PlayerSidebar online actions={actions} />
     </div>
   );
 }

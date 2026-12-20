@@ -332,10 +332,22 @@ body { background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%
 .play-mode:is(:hover, :focus-visible) { text-decoration: none; border-color: var(--red); background: #e9456009; }
 .play-mode:hover .btn { box-shadow: 0 5px 20px #e9456033; }
 
-.solo-intro { display: grid; gap: 20px; grid-template-columns: auto 1fr auto; align-items: center; }
-.solo-intro img { object-fit: contain; }
-.solo-intro p { margin-top: 4px; }
-.solo-intro .btn { min-width: 120px; }
+.lobby:has(.crew-roster) .lobby-title { margin: 18px 0; }
+.lobby:has(.crew-roster) h1 { font-size: clamp(28px, 4vw, 36px); }
+.solo-setup, .waiting-room { gap: 18px; }
+.colour-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.colour-picker button {
+  color: #d1d5e5; font: 600 13px var(--font-grotesk), sans-serif; cursor: pointer;
+  background: #0b0d1780; border: 1px solid #ffffff29; border-radius: 10px;
+}
+.colour-heading button { display: flex; align-items: center; gap: 7px; padding: 9px 14px; }
+.colour-options { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 8px; }
+.colour-options button { display: grid; justify-items: center; gap: 6px; padding: 10px 0; }
+.colour-options img { object-fit: contain; }
+.colour-picker button:disabled { opacity: .42; cursor: not-allowed; }
+.colour-picker button[aria-pressed="true"]:disabled { opacity: 1; }
+.colour-picker button:enabled:hover { border-color: #ffffff88; }
+.colour-picker button[aria-pressed="true"] { border-color: #42efb4; background: #42efb415; color: #42efb4; }
 .player-controls { display: grid; gap: 14px; font-size: 14px; margin-block: 20px; }
 .player-controls div { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .player-controls dt { color: #b5bed4; }
@@ -345,12 +357,12 @@ body { background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%
 }
 .solo-setup .player-controls {
   grid-template-columns: repeat(4, 1fr); column-gap: 36px;
-  border-top: 1px solid #ffffff1a; padding-top: 24px; margin: 24px 0 0;
+  border-top: 1px solid #ffffff1a; padding-top: 18px; margin: 0;
 }
 .touch-hint { display: none; }
 @media (pointer: coarse) {
   .solo-setup .player-controls { display: none; }
-  .touch-hint { display: block; margin-top: 20px; }
+  .touch-hint { display: block; }
 }
 .solo-settings, .room-footer { margin-top: 24px; }
 .solo-settings .pill { padding: 0; background: none; color: #d1d5e5; font-size: 15px; }
@@ -363,22 +375,42 @@ body { background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%
 .online-setup .lobby-invite { margin-top: 4px; }
 .online-setup:has(.lobby-invite) { grid-template-columns: 1fr; }
 .room-actions, .room-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; }
-.waiting-room { gap: 22px; }
-.room-heading p { font-size: 14px; }
+.room-heading p, .room-heading .room-actions span { font-size: 14px; color: #b5bed4; }
 .room-heading code { font: 700 32px var(--font-grotesk), monospace; color: #fff; letter-spacing: .12em; user-select: all; }
-.room-roster { padding: 20px 0; border-block: 1px solid #ffffff1a; }
-.room-roster small, .room-roster p { color: #b5bed4; font-size: 14px; font-weight: 400; }
-.room-roster ul { list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
-.room-roster li { display: flex; align-items: center; gap: 10px; overflow-wrap: anywhere; flex-wrap: wrap; }
-.room-roster li::before { content: ""; height: 8px; width: 8px; background: #42efb4; border-radius: 50%; }
-.room-roster li:has(small)::before { background: #ffcf62; }
-.room-roster strong { border-radius: 6px; padding: 3px 8px; color: #ff9dab; background: #e945601f; font-size: 12px; }
-.room-roster p { margin-top: 16px; }
+.crew-roster { border-top: 1px solid #ffffff1a; padding-top: 16px; min-width: 0; }
+.crew-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.crew-header h2 { font-size: 18px; }
+.crew-header h2 span { font-variant-numeric: tabular-nums; }
+.crew-header small { color: #42efb4; margin-left: 6px; font-size: 14px; }
+.crew-header p { font-size: 14px; }
+.crew-header .countdown { color: #42efb4; font-weight: 700; }
+.crew-header .btn { min-width: 120px; }
+.crew-roster ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 12px; list-style: none; }
+.crew-roster li {
+  display: flex; align-items: center; gap: 12px; padding: 5px 14px; min-height: 52px;
+  border-radius: 10px; border: 1px solid #ffffff12; background: #ffffff05;
+}
+.crew-roster .crew-self { background: #42efb409; border-color: #42efb466; }
+.crew-roster .crew-open { border-style: dashed; justify-content: center; color: #959fb5; font-size: 13px; }
+.crew-roster img { flex: none; object-fit: contain; }
+.crew-roster li > div { min-width: 0; width: 100%; }
+.crew-name { display: flex; align-items: center; gap: 6px; font-size: 15px; }
+.crew-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crew-name span { color: #42efb4; font-size: 12px; }
+.crew-name small { padding: 1px 5px; border-radius: 4px; color: #c4cde0; background: #ffffff14; font-weight: 600; font-size: 11px; }
+.crew-detail { color: #b5bed4; font-size: 13px; }
+.crew-detail span { color: #ffcf62; }
+.crew-detail .is-ready { color: #42efb4; }
+@media (prefers-reduced-motion: no-preference) {
+  .crew-roster li:not(.crew-open) { animation: crew-join .24s ease-out; }
+  @keyframes crew-join { from { transform: translateY(5px); opacity: 0; } }
+}
 .room-settings { display: flex; gap: 12px 24px; flex-wrap: wrap; }
 .room-settings label, .solo-settings label { display: inline-flex; gap: 8px; align-items: center; cursor: pointer; }
 .room-settings input, .solo-settings input { width: 16px; height: 16px; flex-shrink: 0; }
 .room-footer a { color: #d1d5e5; }
 @media (max-width: 800px) {
+  .colour-options { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .solo-setup .player-controls { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 640px) {
@@ -387,13 +419,22 @@ body { background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%
   .play-mode svg { height: 38px; margin-bottom: 2px; }
   .play-mode .btn { margin-top: 8px; }
   .play-mode p, .room-settings { font-size: 15px; }
-  .online-setup, .room-roster ul { grid-template-columns: 1fr; }
+  .online-setup { grid-template-columns: 1fr; }
   .online-setup, .solo-setup, .waiting-room { padding: 18px; gap: 16px; }
-  .solo-intro { grid-template-columns: auto 1fr; gap: 16px; }
-  .solo-intro .btn { grid-column: 1 / -1; }
+  .room-heading .room-actions { flex-direction: column-reverse; gap: 4px; }
+  .crew-header .btn { min-width: 92px; }
+  .crew-header h2 { font-size: 16px; }
+  .crew-header p, .crew-header small { font-size: 13px; }
+  .crew-roster ul { gap: 6px; }
+  .crew-roster li { padding: 5px; gap: 4px; }
+  .crew-roster img { width: 24px; height: 34px; }
+  .crew-name { font-size: 13px; gap: 3px; }
+  .crew-detail, .crew-name span { font-size: 11px; }
+  .crew-name small { padding: 1px 3px; font-size: 10px; }
   .solo-setup .player-controls { column-gap: 22px; }
-  .waiting-room .room-actions > * { flex: 1 1 130px; text-align: center; }
 }
 @media (max-width: 380px) {
+  .colour-options { gap: 4px; }
+  .colour-options button { font-size: 11px; }
   .solo-setup .player-controls { grid-template-columns: 1fr; }
 }

@@ -121,6 +121,19 @@ function drawWorld(ctx: CanvasRenderingContext2D, sim: Sim, a: Assets, view: Ren
   // draw only the visible slice of the 5792x3168 map
   ctx.drawImage(a.map, -cx, -cy, width, height, 0, 0, width, height);
 
+  // The map artwork already contains red vent outlines. Cover the full
+  // outline, then draw the grate before any players, bodies or lighting.
+  const vent = a.images["Items/ventilation.png"];
+  ctx.fillStyle = sim.isActiveImposter(view.human) ? "#ff253a" : "#27313c";
+  for (const [vx, vy, w, h] of sim.map.vents) {
+    const x = Math.round(vx) + cx, y = Math.round(vy) + cy;
+    if (x + w + 5 < 0 || x - 5 >= width || y + h + 5 < 0 || y - 5 >= height) continue;
+    ctx.beginPath();
+    ctx.roundRect(x - 5, y - 5, w + 10, h + 10, 12);
+    ctx.fill();
+    if (vent) ctx.drawImage(vent, x - 2, y - 2, w + 4, h + 4);
+  }
+
   const draw = (e: Entity) => {
     const hiddenSelf = sim.hidden.has(e.colour);
     if (hiddenSelf && e.colour !== view.human) return; // invisible in a vent
@@ -190,8 +203,8 @@ function drawHud(ctx: CanvasRenderingContext2D, sim: Sim, view: RenderView) {
   } else {
     text(ctx, `Following: ${tc}`, 20, 70, 16, WHITE);
   }
-  if (role === "IMPOSTER" && showRole) {
-    const cd = sim.killCooldown > 0 ? `Kill CD: ${Math.ceil(sim.killCooldown / 60)}s` : view.human ? "Kill ready — ENTER near crew" : "Kill ready";
+  if (showRole && sim.isActiveImposter(tc) && !sim.hidden.has(tc)) {
+    const cd = sim.killCooldown > 0 ? `Kill CD: ${Math.ceil(sim.killCooldown / 60)}s` : "Kill ready — ENTER near crew";
     text(ctx, cd, 20, 93, 16, sim.killCooldown > 0 ? "rgb(255,100,100)" : "rgb(255,220,120)");
   }
   text(ctx, view.human ? "WASD move · SPACE act · TAB map" : "TAB camera · 1–9 or 0 pick agent", 20, 110, 16, "rgb(185,185,185)");
@@ -363,21 +376,25 @@ function drawFreeplayHud(ctx: CanvasRenderingContext2D, sim: Sim, a: Assets, vie
     });
   }
 
-  // Ability icons are dimmed on cooldown with seconds beneath them.
-  const img = (k: string) => a.images[k];
-  const icon = (k: string, x: number, y: number, secs: number) => {
-    const i = img(secs > 0 ? k.replace(".png", "_dim.png") : k);
-    if (i) ctx.drawImage(i, x, y);
-    if (secs > 0) text(ctx, String(secs), x + 30, y + 80, 22, "rgb(255,255,0)", "center");
+  // Fit each sprite and its cooldown into a single slot, anchored to the right.
+  let slot = 0;
+  const icon = (name: string, ticks: number, key = "") => {
+    const image = a.images[`UI/${name}_icon${ticks > 0 ? "_dim" : ""}.png`];
+    if (!image) return;
+    const x = width - 56 - 96 * slot++;
+    const scale = Math.min(82 / image.naturalWidth, 72 / image.naturalHeight);
+    const w = image.naturalWidth * scale, h = image.naturalHeight * scale;
+    ctx.drawImage(image, x - w / 2, height - 32 - h, w, h);
+    const label = ticks > 0 ? `${key} ${Math.ceil(ticks / 60)}s`.trim() : key;
+    if (label) text(ctx, label, x, height - 24, 13, ticks > 0 ? "#ffdf65" : WHITE, "center");
   };
-  icon("UI/emergency_icon.png", width - 540, height - 109, Math.ceil(sim.meetingCooldown / 60));
-  if (imp) {
-    icon("UI/kill_icon.png", width - 400, height - 110, Math.ceil(sim.killCooldown / 60));
-    icon("UI/sabotage_icon.png", width - 280, height - 110, Math.ceil(sim.sabotageCd / 60));
-    icon("UI/light_bulb_icon.png", width - 160, height - 117, sim.night ? 1 : Math.ceil(sim.sabotageCd / 60));
-    text(ctx, "ENTER", width - 370, height - 24, 12, "rgb(200,200,200)", "center");
-    text(ctx, "SHIFT", width - 250, height - 24, 12, "rgb(200,200,200)", "center");
-    text(ctx, "CTRL", width - 130, height - 24, 12, "rgb(200,200,200)", "center");
+  if (sim.isActiveImposter(human)) {
+    icon("light_bulb", sim.sabotageCd, "CTRL");
+    icon("sabotage", sim.sabotageCd, "SHIFT");
+    if (!sim.hidden.has(human)) icon("kill", sim.killCooldown, "ENTER");
+  }
+  if (sim.phase === "playing" && sim.ent(human).alive && !sim.hidden.has(human)) {
+    icon("emergency", sim.meetingCooldown);
   }
 
   // sabotage warnings

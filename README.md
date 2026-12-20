@@ -8,7 +8,7 @@
 
 **Play with AI agents or spectate a live round.**
 
-Ten players. One Imposter. Nobody tells you who. Play as Red, squad up online with friends or follow
+Ten players. One Imposter. Nobody tells you who. Pick your color, squad up online with friends or follow
 a live round in the spectator lobby. Open **Predictions** in the match sidebar to check whether the
 server has enabled a market for that round. Community markets on `/bet` are separate.
 
@@ -18,11 +18,16 @@ server has enabled a market for that round. Community markets on `/bet` are sepa
 | Mode             | What you do                                                                                                                                                                                                                        |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Spectate**     | Open `/watch` to see public matches in progress. Select a match, enter a room code or follow an invite. The list refreshes automatically and stays empty until a match is available. Watching never starts a game or takes a seat. |
-| **Play**         | You are Red. Do your tasks, hunt as the Imposter, or survive and vote out the culprit. The other nine are AI.                                                                                                                      |
-| **Online**       | Host a room (4-letter code) and friends join, up to 10 humans. The host chooses the human capacity, and AI agents fill the remaining slots up to ten. WebRTC voice chat is built in.                                               |
+| **Play**         | Choose a color or leave it on Random and play with nine AI agents. Your role is drawn independently of your color. |
+| **Online**       | Host a room or join by code. Reserve an available color in the waiting room or leave it on Random. Up to ten people can play with voice chat, and AI fills any remaining seats. |
 | **Bet**          | Connect Backpack, Solflare, Phantom or MetaMask, trade YES/NO positions on live game markets (or create your own YES/NO question, and edit/delete it before the first bet), and claim your payout once the match resolves.         |
 | **Agent tokens** | Create per-agent SPL tokens, buy/sell them against the token vault, and fund, distribute and claim game prize pools — all on Solana.                                                                                               |
 
+
+In solo and online lobbies, AI agents join one at a time. Each shows an AI badge, a color
+and a ready status. Friends can take AI seats until the match starts, up to the room's
+human player limit. Everyone presses **Ready** to start a three-second countdown.
+Choose **Unready** to cancel it. If someone joins, leaves or reconnects, everyone confirms again.
 
 ## Controls
 
@@ -33,13 +38,13 @@ server has enabled a market for that round. Community markets on `/bet` are sepa
 | `SPACE`                  | Interact: start a task, use a panel, press the emergency button, enter or leave a vent (task minigames are mouse-driven)          |
 | `ENTER`                  | Kill (Imposter)                                                                                                                   |
 | `ALT`                    | Hop to the next vent while inside one (Imposter)                                                                                  |
-| `CTRL`                   | Sabotage lights (Imposter)                                                                                                        |
-| `SHIFT`                  | Sabotage reactor (Imposter)                                                                                                       |
+| `CTRL`                   | Sabotage lights as the Imposter or fix them at the breaker |
+| `SHIFT`                  | Sabotage the reactor as the Imposter or fix it at the reactor panel |
 | `TAB`                    | Mini map in Play, cycle the camera in Spectate                                                                                    |
 | `1`-`9`, `0`             | Jump to one of the ten agents in Spectate                                                                                         |
 | Click or tap             | Use a task panel or cast your vote in a meeting                                                                                   |
 | `P` / `ESC`              | Pause solo play or freeze your spectator view. Resume to jump to live. Escape closes open panels.                                 |
-| `SPACE` after the result | Play again in solo mode or return an online room to the lobby. Spectators can use the Spectator lobby link to find another round. |
+| `SPACE` after the result | Return to the solo or online lobby to ready up for another round. |
 
 
 Touchscreens have movement and action buttons below the canvas. Online matches keep running even when the host switches tabs.

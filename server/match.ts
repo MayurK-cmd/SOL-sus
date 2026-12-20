@@ -41,11 +41,13 @@ export class Match {
     }
   }
 
-  static create(map: MapData, ids: number[], llm: boolean) {
-    const colours = shuffle(mulberry32(randomInt(2 ** 32)), [...COLOURS]);
+  static create(map: MapData, ids: number[], llm: boolean, reserved: Record<number, Colour> = {}, seed = randomInt(2 ** 32)) {
+    // Reserve every explicit pick before allocating random colours, regardless of join order.
+    const taken = Object.values(reserved);
+    const colours = shuffle(mulberry32(randomInt(2 ** 32)), COLOURS.filter(c => !taken.includes(c)));
     return new Match(map, {
-      id: randomUUID(), seed: randomInt(2 ** 32), llm, steps: 0, commands: [],
-      assign: Object.fromEntries(ids.map((id, i) => [id, colours[i]])),
+      id: randomUUID(), seed, llm, steps: 0, commands: [],
+      assign: Object.fromEntries(ids.map(id => [id, reserved[id] ?? colours.pop()!])),
     });
   }
 

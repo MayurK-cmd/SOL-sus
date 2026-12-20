@@ -12,7 +12,7 @@ export default function PlayPage() {
             <path d="M9 41v-3c0-7 6-11 15-11s15 4 15 11v3" />
           </svg>
           <h2>Solo match</h2>
-          <p>Play as Red with nine AI agents.</p>
+          <p>Choose your color and play with nine AI agents.</p>
           <span className="btn">Play solo →</span>
         </Link>
         <Link className="lobby-panel play-mode" href="/online">

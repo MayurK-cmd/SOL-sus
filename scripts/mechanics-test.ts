@@ -8,10 +8,13 @@
 // always terminates. It runs the real Sim, not a mock.
 import { readFileSync } from "node:fs";
 import { toChainEvents } from "../src/chain/replay";
-import { playerEvent } from "../src/engine/public-events";
+import { SimpleAgent } from "../src/engine/agents";
+import { CrewLobby } from "../src/engine/crew-lobby";
+import { playerActions } from "../src/engine/player-actions";
+import { playerEvent, shouldPlayKillSound } from "../src/engine/public-events";
 import { Sim } from "../src/engine/sim";
-import { COLOURS, KILL_COOLDOWN, KILL_RANGE, MAX_GAME_TICKS, SPRITE_H, SPRITE_W } from "../src/engine/constants";
-import { TASKS, REACTOR_FIX } from "../src/engine/tasks";
+import { COLOURS, FPS, KILL_COOLDOWN, KILL_RANGE, MAX_GAME_TICKS, SPRITE_H, SPRITE_W } from "../src/engine/constants";
+import { TASKS, LIGHTS_FIX, REACTOR_FIX } from "../src/engine/tasks";
 import type { MapData } from "../src/engine/sim";
 
 const map: MapData = JSON.parse(readFileSync(new URL("../public/data/map.json", import.meta.url), "utf8"));
@@ -26,6 +29,116 @@ const ok = (cond: boolean, label: string, detail = "") => {
 };
 const overlapsWall = (x: number, y: number) =>
   map.walls.some((w) => x < w[0] + w[2] && x + SPRITE_W > w[0] && y < w[1] + w[3] && y + SPRITE_H > w[1]);
+
+// The agents who join the lobby must be the same characters the players meet in the round.
+function checkLobbyCast(lobby: CrewLobby, sim: Sim) {
+  const { agents, assign } = lobby.view();
+  const colours = [...Object.values(assign), ...agents.map(a => a.colour)];
+  ok(colours.length === COLOURS.length && COLOURS.every(c => colours.includes(c)), "one seat per colour");
+  ok(agents.length + sim.humans.size === COLOURS.length, "AI fills only vacant seats");
+  for (const { name, colour } of agents) {
+    const agent = sim.agents.get(colour);
+    ok(!sim.humans.has(colour) && agent instanceof SimpleAgent && agent.personality.name === name,
+       `lobby agent ${name} joins the round as ${colour}`);
+  }
+}
+
+for (const human of COLOURS) {
+  const lobby = new CrewLobby(37, true);
+  lobby.setPlayers([{ id: 1, colour: human }]);
+  ok(lobby.view().assign[1] === human && !lobby.view().agents.length, "solo starts with only the chosen player");
+  for (let count = 1; count < COLOURS.length; count++) {
+    lobby.advance(FPS / 2, true);
+    const { agents, countdown } = lobby.view();
+    ok(agents.length === count && countdown === null, "one agent joins at a time before countdown");
+    ok(agents.every((a, i) => a.ready === (i < count - 1)), "each agent readies after joining");
+  }
+  lobby.advance(FPS / 2, true);
+  ok(lobby.view().agents.every(a => a.ready) && lobby.view().countdown === 3, "last ready agent starts countdown");
+  lobby.advance(2 * FPS, true);
+  ok(lobby.view().countdown === 1 && !lobby.done, "countdown leaves time to cancel");
+  lobby.advance(10 * FPS, false);
+  ok(lobby.view().countdown === null && !lobby.done, "an unready player cancels and blocks the start");
+  lobby.advance(3 * FPS - 1, true);
+  ok(!lobby.done, "readying again requires a fresh countdown");
+  lobby.advance(1, true);
+  ok(lobby.done, "everyone ready for three seconds starts the round");
+  checkLobbyCast(lobby, new Sim(map, { seed: lobby.seed, human, preGameTicks: 0 }));
+}
+
+{
+  const lobby = new CrewLobby(94);
+  const host = { id: 7, colour: null };
+  lobby.setPlayers([host]);
+  lobby.advance(20 * FPS, false);
+  const full = lobby.view();
+  ok(full.agents.length === 9 && full.countdown === null && !lobby.done, "AI cannot ready the host");
+  lobby.advance(FPS, true);
+  const guest = { id: 11, colour: full.agents[0].colour };
+  lobby.setPlayers([host, guest]);
+  const { agents, assign, countdown } = lobby.view();
+  ok(countdown === null && !lobby.done, "a new player interrupts the countdown");
+  ok(assign[host.id] === full.assign[host.id] && assign[guest.id] === guest.colour, "a new player can take an AI seat without moving the host");
+  ok(agents.length === 8 && agents.every(a => a.colour !== guest.colour), "the displaced AI leaves the roster");
+  checkLobbyCast(lobby, new Sim(map, { seed: lobby.seed, humans: Object.values(assign), preGameTicks: 0 }));
+}
+
+{
+  const lobby = new CrewLobby(42, true);
+  lobby.setPlayers([{ id: 1, colour: "Red" }]);
+  lobby.advance(2 * FPS, false);
+  const before = lobby.view().agents;
+  lobby.setPlayers([{ id: 1, colour: before[0].colour }]);
+  const after = lobby.view().agents;
+  ok(before.every((a, i) => a.name === after[i].name && a.ready === after[i].ready),
+     "changing colour keeps the same agents and their ready status");
+  ok(after[0].colour === "Red" && after.slice(1).every((a, i) => a.colour === before[i + 1].colour),
+     "only the displaced agent changes colour");
+  lobby.setPlayers([{ id: 1, colour: null }]);
+  ok(lobby.assign[1] !== before[0].colour, "switching to random draws a new available colour");
+}
+
+// Verify that the imposter draw is independent of the selected colour.
+for (let seed = 1; seed <= 20; seed++) {
+  const red = new Sim(map, { seed, human: "Red", preGameTicks: 0 });
+  for (const human of COLOURS) {
+    const s = new Sim(map, { seed, human, preGameTicks: 0 });
+    const e = s.ent(human);
+    ok(map.playerSpawns.some(([x, y]) => e.x === x && e.y === y), `${human} spawns in the cafeteria`);
+    ok(COLOURS.every(c => s.entities.has(c)) && s.allColours.length === COLOURS.length, "every colour has a seat");
+    ok(s.role(human) === red.role("Red"), "changing colour keeps the same seeded role draw");
+  }
+}
+
+// Only the living imposter gets offensive controls. Crew can still repair sabotages.
+{
+  const s = new Sim(map, { human: "Blue", imposter: "Yellow", preGameTicks: 0 });
+  const crew = s.ent("Blue");
+  const imp = s.ent("Yellow");
+  [crew.x, crew.y] = [imp.x, imp.y] = map.vents[0];
+  ok(!s.isActiveImposter(null) && !s.isActiveImposter("Blue") && s.isActiveImposter("Yellow"), "imposter controls follow the assigned role");
+  ok(!playerActions(s).length && s.humanPrompt().kind === "none" && !s.toggleVent("Blue"), "crew on a vent gets no imposter actions");
+  ok(s.humanPrompt("Yellow").kind === "vent", "imposter on a vent gets the entry prompt");
+  s.sabotageCd = 0;
+  ok(s.toggleLights("Blue") === "none" && s.toggleReactor("Blue") === "none", "crew cannot start a sabotage");
+  s.toggleLights("Yellow");
+  [crew.x, crew.y] = LIGHTS_FIX.pos;
+  ok(playerActions(s).length === 1 && playerActions(s)[0].code === "ControlLeft" && s.toggleLights("Blue") === "fixed", "crew can fix lights");
+  s.sabotageCd = 0;
+  s.toggleReactor("Yellow");
+  [crew.x, crew.y] = REACTOR_FIX.pos;
+  ok(playerActions(s).length === 1 && playerActions(s)[0].code === "ShiftLeft" && s.toggleReactor("Blue") === "fixed", "crew can fix the reactor");
+
+  const solo = new Sim(map, { human: "Yellow", imposter: "Yellow", preGameTicks: 0 });
+  const actor = solo.ent("Yellow");
+  [actor.x, actor.y] = map.vents[0];
+  ok(["Enter", "AltLeft"].every(code => playerActions(solo).some(a => a.code === code)), "imposter has kill and vent controls");
+  solo.phase = "meeting";
+  ok(!solo.isActiveImposter("Yellow") && !playerActions(solo).length, "no imposter controls in a meeting");
+  solo.phase = "playing";
+  actor.alive = false;
+  ok(!solo.isActiveImposter("Yellow") && !playerActions(solo).length && solo.humanPrompt().kind === "none" && !solo.toggleVent("Yellow"), "dead imposter cannot use vents");
+}
 
 // ---- 1. no sprite ever ends a tick inside a wall or outside the map -------------------------
 for (let seed = 1; seed <= 20; seed++) {
@@ -85,6 +198,14 @@ for (let seed = 1; seed <= 20; seed++) {
   imp.y = victim.y + KILL_RANGE - 10;
   ok(s.tryKill("Green", "Blue"), "kill in range works");
   ok(!s.ent("Blue").alive, "victim is dead");
+  const kill = s.fullLog.find(e => e.kind === "kill")!;
+  for (const me of [...COLOURS, null]) {
+    const event = playerEvent(kill, me);
+    const audible = me === "Green" || me === "Blue";
+    ok(shouldPlayKillSound(kill, me) === audible, `kill sound for ${me ?? "spectator"} on the full event`);
+    ok((!!event && shouldPlayKillSound(event, me)) === audible, `kill sound for ${me ?? "spectator"} on the filtered event`);
+  }
+  ok(!shouldPlayKillSound({ ...kill, kind: "info" }, "Green"), "other events never trigger a kill sound");
   ok(s.killCooldown === KILL_COOLDOWN, "kill starts the cooldown", String(s.killCooldown));
   ok(!s.tryKill("Green", "Yellow"), "kill during cooldown is refused");
   ok(!s.tryKill("Red", "Yellow"), "crew cannot kill");
@@ -105,6 +226,8 @@ for (let seed = 1; seed <= 20; seed++) {
   e.x = vent[0];
   e.y = vent[1];
   ok(s.toggleVent("Red"), "imposter can enter a vent");
+  ok(!playerActions(s).some(a => a.code === "Enter") && playerActions(s).some(a => a.code === "AltLeft"),
+     "venting hides kill and keeps the vent control");
   const before = [e.x, e.y];
   s.input.right = true;
   for (let i = 0; i < 40; i++) s.step();
