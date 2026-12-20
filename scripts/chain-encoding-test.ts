@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { PublicKey } from "@solana/web3.js";
 import { liveBetIx, liveClaimIx } from "../src/chain/live-market";
+import { migrationIx } from "./migration-ix";
 import {
   DISC, agentPda, gamePda, claimIx, ixCommitAndUndelegate, ixCreateGame, ixCreateMarket,
   ixDelegateGame, ixDelegateMarket, ixFinishGame, ixRecordTick, placeBetIx, ixRegisterAgent,
@@ -55,6 +56,7 @@ const authority = new PublicKey(new Uint8Array(32).fill(9));
 const bettor = new PublicKey(new Uint8Array(32).fill(9));
 
 const built: Record<string, { data: Uint8Array; keys: { isSigner: boolean; isWritable: boolean }[] }> = {
+  migrate_agent_stats: migrationIx(new PublicKey(expected.programId), "Red", authority, authority),
   register_agent: ixRegisterAgent(authority, "Red"),
   update_agent: ixUpdateAgent(authority, "Red", true),
   create_game: ixCreateGame(authority, GAME, HASH, ["Red", "Blue"]),

@@ -112,6 +112,26 @@ pub mod solsus_solana {
         Ok(())
     }
 
+    /// Legacy AgentStats had no authority, so only the program upgrade authority
+    /// can choose an owner. This operates in place and preserves both counters.
+    pub fn migrate_agent_stats(ctx: Context<MigrateAgentStats>, colour: String, new_authority: Pubkey) -> Result<()> {
+        require!(new_authority != Pubkey::default(), SolSusError::InvalidMigration);
+        let info = ctx.accounts.agent_stats.to_account_info();
+        let legacy = {
+            let data = info.try_borrow_data()?;
+            read_legacy_agent(&data, &colour, ctx.bumps.agent_stats)?
+        };
+        let needed = Rent::get()?.minimum_balance(AgentStats::LEN).saturating_sub(info.lamports());
+        if needed > 0 {
+            anchor_lang::system_program::transfer(CpiContext::new(ctx.accounts.system_program.key(),
+                anchor_lang::system_program::Transfer { from: ctx.accounts.upgrade_authority.to_account_info(), to: info.clone() }), needed)?;
+        }
+        info.resize(AgentStats::LEN)?;
+        let migrated = AgentStats { colour: legacy.colour, games_played: legacy.games_played, wins: legacy.wins, authority: new_authority, bump: legacy.bump };
+        migrated.try_serialize(&mut &mut info.try_borrow_mut_data()?[..])?;
+        Ok(())
+    }
+
     /// Update AgentStats after a game.
     /// Replaces: AgentRegistry.updateAgent(id, won)
     pub fn update_agent(ctx: Context<UpdateAgent>, _colour: String, won: bool) -> Result<()> {
@@ -847,6 +867,39 @@ pub struct AgentStats {
 }
 impl AgentStats { pub const LEN: usize = 8 + 4 + 32 + 8 + 8 + 32 + 1; }
 
+#[derive(AnchorSerialize, AnchorDeserialize)]
+pub struct LegacyAgentStats { pub colour: String, pub games_played: u64, pub wins: u64, pub bump: u8 }
+impl LegacyAgentStats { pub const LEN: usize = 8 + 4 + 32 + 8 + 8 + 1; }
+
+fn read_legacy_agent(data: &[u8], colour: &str, bump: u8) -> Result<LegacyAgentStats> {
+    require!(data.len() == LegacyAgentStats::LEN && data.starts_with(<AgentStats as anchor_lang::Discriminator>::DISCRIMINATOR), SolSusError::InvalidMigration);
+    let legacy = LegacyAgentStats::deserialize(&mut &data[8..]).map_err(|_| error!(SolSusError::InvalidMigration))?;
+    require!(legacy.colour == colour && legacy.bump == bump, SolSusError::InvalidMigration);
+    Ok(legacy)
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+    #[test]
+    fn legacy_checks_and_preserves_counters() {
+        let original = LegacyAgentStats { colour: "Red".into(), games_played: 42, wins: 17, bump: 253 };
+        let mut bytes = <AgentStats as anchor_lang::Discriminator>::DISCRIMINATOR.to_vec();
+        original.serialize(&mut bytes).unwrap();
+        bytes.resize(LegacyAgentStats::LEN, 0);
+        let decoded = read_legacy_agent(&bytes, "Red", 253).unwrap();
+        assert_eq!((decoded.games_played, decoded.wins), (42, 17));
+        assert!(read_legacy_agent(&bytes, "Blue", 253).is_err());
+        assert!(read_legacy_agent(&bytes, "Red", 252).is_err());
+        assert!(read_legacy_agent(&bytes[..bytes.len() - 1], "Red", 253).is_err());
+        bytes[0] ^= 1;
+        assert!(read_legacy_agent(&bytes, "Red", 253).is_err());
+        bytes[0] ^= 1;
+        bytes.resize(AgentStats::LEN, 0);
+        assert!(read_legacy_agent(&bytes, "Red", 253).is_err());
+    }
+}
+
 #[account]
 #[derive(Default)]
 pub struct GameState {
@@ -1022,6 +1075,20 @@ pub struct RegisterAgent<'info> {
     pub agent_stats: Account<'info, AgentStats>,
     #[account(mut)]
     pub authority: Signer<'info>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+#[instruction(colour: String)]
+pub struct MigrateAgentStats<'info> {
+    /// CHECK: PDA, owner, discriminator and exact legacy layout are checked.
+    #[account(mut, seeds = [b"agent", colour.as_bytes()], bump, owner = crate::ID)]
+    pub agent_stats: UncheckedAccount<'info>,
+    #[account(constraint = program.programdata_address()? == Some(program_data.key()) @ SolSusError::InvalidMigration)]
+    pub program: Program<'info, crate::program::SolsusSolana>,
+    #[account(constraint = program_data.upgrade_authority_address == Some(upgrade_authority.key()) @ SolSusError::NotUpgradeAuthority)]
+    pub program_data: Account<'info, ProgramData>,
+    #[account(mut)] pub upgrade_authority: Signer<'info>,
     pub system_program: Program<'info, System>,
 }
 
@@ -1512,4 +1579,6 @@ pub enum SolSusError {
     #[msg("Invalid market deadline")]       InvalidDeadline,
     #[msg("Market is closed")]             MarketClosed,
     #[msg("Caller does not own this agent record")] NotAgentAuthority,
+    #[msg("Invalid or already migrated agent account")] InvalidMigration,
+    #[msg("Caller is not the program upgrade authority")] NotUpgradeAuthority,
 }

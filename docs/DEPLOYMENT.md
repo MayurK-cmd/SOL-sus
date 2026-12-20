@@ -37,6 +37,34 @@ return to claims after a match. This history is device-local and can be lost if
 browser storage is cleared; it is not an on-chain position index. Preserve the
 match ID and authority address for recovery until a durable index is provided.
 
+## Migrating existing agent statistics
+
+The old `AgentStats` layout has no owner field. After upgrading the **same** program
+ID, each existing legacy agent account must be migrated before it can be updated
+or re-registered. Only the current program upgrade authority can do this; it chooses
+the new owner explicitly. The old account contains no ownership information, so
+determine the intended owner from trusted operational records. A wrong choice cannot
+be corrected by repeating the migration. The program preserves the colour, games
+played and wins and funds the additional rent from the upgrade-authority wallet.
+Already-migrated, wrong-program and malformed accounts are rejected.
+
+For each colour, first inspect the dry-run output using the same RPC and program ID
+as the deployment. The keypair must be the upgrade authority; an immutable program
+or one whose authority is unavailable cannot run this migration.
+
+```bash
+npx tsx scripts/migrate-agent-stats.ts --rpc "$SOLANA_RPC_URL" \
+  --program "$NEXT_PUBLIC_SOLSUS_PROGRAM_ID" --keypair "$UPGRADE_AUTHORITY_KEYPAIR_PATH" \
+  --colour Red --owner "<verified-new-agent-owner-public-key>"
+```
+
+The command is read-only unless `--execute` is added. Review the output and pass
+`--execute` only after the upgraded program is deployed. Repeat for each legacy
+agent, then verify the owner and counters on-chain. This only migrates legacy
+`AgentStats`; changing the program ID does not migrate accounts to a new program.
+The migration has unit and encoding coverage but has not yet been tested on a
+validator; test it on a local validator or devnet before relying on it.
+
 
 The project is two parts: the **Anchor program** in `contracts/solsus-solana` (Rust) and
 the **Next.js app** at the repo root (game, betting UI, multiplayer, trading UI, on-chain writer).

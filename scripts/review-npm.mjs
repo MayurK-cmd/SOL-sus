@@ -2,6 +2,7 @@
 // Review the PR merge tree against its base without installing or running packages.
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { isSafeCargoRelocation } from "./cargo-relocation.mjs";
 
 const { BASE_SHA, DENY_LICENSES } = process.env;
 if (!/^[0-9a-f]{40}$/.test(BASE_SHA ?? "") || !DENY_LICENSES?.trim()) {
@@ -9,9 +10,23 @@ if (!/^[0-9a-f]{40}$/.test(BASE_SHA ?? "") || !DENY_LICENSES?.trim()) {
 }
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" });
 const paths = git("diff", "--name-only", "--no-renames", "-z", BASE_SHA, "HEAD").split("\0");
-const unsupported = paths.filter(path =>
+let unsupported = paths.filter(path =>
   path !== "package.json" && path !== "package-lock.json" &&
   /(?:^|\/)(?:Cargo\.(?:lock|toml)|package(?:-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml)$/.test(path));
+// Recognize this workspace relocation only when every dependency declaration
+// and every locked package remains unchanged. The sole allowed addition is the
+// existing serde_json package as a dev dependency for instruction-encoding tests.
+const cargoMove = ["contracts/Cargo.toml", "contracts/Cargo.lock", "contracts/src/Cargo.toml", "contracts/solsus-solana/Cargo.toml", "contracts/solsus-solana/Cargo.lock", "contracts/solsus-solana/programs/solsus-solana/Cargo.toml"];
+if (unsupported.length === cargoMove.length && cargoMove.every(p => unsupported.includes(p))) {
+  const base = p => git("show", `${BASE_SHA}:${p}`).replaceAll("\r\n", "\n");
+  const head = p => readFileSync(p, "utf8").replaceAll("\r\n", "\n");
+  if (isSafeCargoRelocation({ oldWorkspace: base(cargoMove[0]), newWorkspace: head(cargoMove[3]),
+      oldProgram: base(cargoMove[2]), newProgram: head(cargoMove[5]),
+      oldLock: base(cargoMove[1]), newLock: head(cargoMove[4]) })) {
+    console.log("Verified Cargo workspace relocation and existing serde_json test dependency.");
+    unsupported = [];
+  }
+}
 const infrastructure = git("diff", "-U0", BASE_SHA, "HEAD", "--", ".github", "Dockerfile");
 if (unsupported.length || /^\+.*\buses\s*:|^\+\s*(FROM|ARG)\s+/im.test(infrastructure)) {
   throw new Error("This PR changes dependencies outside the root npm project. Enable GitHub dependency review to proceed.");

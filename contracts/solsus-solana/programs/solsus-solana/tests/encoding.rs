@@ -26,6 +26,7 @@ fn dump_encoding() {
     let out = serde_json::json!({
         "programId": ID.to_string(),
         "data": {
+            "migrate_agent_stats": hex(&ix::MigrateAgentStats { colour: "Red".into(), new_authority: anchor_lang::prelude::Pubkey::new_from_array([9; 32]) }.data()),
             "place_live_bet": hex(&ix::PlaceLiveBet { _match_id: [0x12; 16], yes: true, amount: 123 }.data()),
             "claim_live_bet": hex(&ix::ClaimLiveBet { _match_id: [0x12; 16] }.data()),
             "register_agent": hex(&ix::RegisterAgent { colour: "Red".into() }.data()),
@@ -43,6 +44,7 @@ fn dump_encoding() {
             "claim_reward": hex(&ix::ClaimReward { _game_id: GAME, _market_index: 3 }.data()),
         },
         "accounts": {
+            "migrate_agent_stats": metas(&solsus_solana::__client_accounts_migrate_agent_stats::MigrateAgentStats { agent_stats: k, program: k, program_data: k, upgrade_authority: k, system_program: k }),
             "place_live_bet": metas(&solsus_solana::__client_accounts_place_live_bet::PlaceLiveBet { market: k, authority: k, position: k, bettor: k, system_program: k }),
             "claim_live_bet": metas(&solsus_solana::__client_accounts_claim_live_bet::ClaimLiveBet { market: k, authority: k, position: k, bettor: k }),
             "register_agent": metas(&solsus_solana::__client_accounts_register_agent::RegisterAgent { agent_stats: k, authority: k, system_program: k }),

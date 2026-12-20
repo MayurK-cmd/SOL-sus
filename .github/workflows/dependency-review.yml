@@ -45,4 +45,5 @@ jobs:
         if: steps.graph.outputs.status == '403'
         run: |
           echo "::warning::GitHub denied dependency review. Checking npm changes against the lockfile and npm audit."
+          node scripts/cargo-relocation-test.mjs
           node scripts/review-npm.mjs
