@@ -137,6 +137,18 @@ browser and in headless tests). **Solana is the record, money and settlement lay
 `contracts`), and **MagicBlock Ephemeral Rollups are the live execution layer** for match and market
 state while a recorded game is running.
 
+```mermaid
+flowchart LR
+  P(["Players and spectators"]) <-->|"live snapshots"| R["Relay<br/>runs the match at 60 Hz"]
+  P -->|"bets · claims<br/>wallet or session key"| S[("Solana<br/>markets and payouts")]
+  R -->|"open market<br/>delegate game"| S
+  R -->|"VRF seed · ticks<br/>commit"| ER["MagicBlock<br/>Ephemeral Rollup"]
+  ER -->|"Magic Action<br/>settles the market"| S
+```
+
+Full diagrams (system, accounts, session keys, trust model, delivery pipeline):
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 ### MagicBlock in SolSus
 
 | Feature | Where | What it does |
@@ -147,6 +159,22 @@ state while a recorded game is running.
 | **Session keys** | `place_live_bet` / `claim_live_bet` + `useSessionKey` | **Quick bets**: one wallet approval creates a `gpl_session` V2 key for this program (one hour, 0.05 SOL stake budget). Bets and claims are then signed by that key with no wallet popup. The key can only spend its own top-up and every payout goes to the wallet; **End session** sweeps the rest back and revokes it. |
 
 Live-market match lifecycle (relay `server/rooms.ts` with `LIVE_MARKETS=1`):
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant R as Relay
+  participant S as Solana
+  participant ER as Ephemeral Rollup
+  participant V as VRF
+  R->>S: create_live_market, then create + start + delegate the game
+  Note over S: 60 s of bets (wallet or session key)
+  R->>ER: request_match_seed
+  V-->>ER: callback_match_seed
+  R->>ER: record_game_tick × kills, meetings, ejections
+  R->>ER: finish_game, commit_and_settle_game
+  ER->>S: commit game + Magic Action settles the market
+```
 
 1. Base layer: `create_live_market` (60-second betting window), then `create_game` + `start_game` + `delegate_game` in one transaction.
 2. Bets land on the base layer from wallets or session keys while the window is open.
@@ -271,4 +299,5 @@ create/update/bet/delete against the deployed program.
 | `src/assets`                | README artwork and unused original media kept outside the web root                      |
 | `src/data/agent_personalities` | Agent personality traits, voices and dialogue                                         |
 | `scripts`                   | Map and LLM mode generation, headless match tests, on-chain e2e tests                    |
+| `docs/ARCHITECTURE.md`      | System, lifecycle, account and pipeline diagrams                                         |
 | `src/chain/magicblock.ts`, `server/rollup-match.ts` | MagicBlock instruction builders and the relay's rollup / VRF / Magic Action lifecycle |
