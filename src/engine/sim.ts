@@ -102,7 +102,7 @@ export interface Snapshot {
   ghosts?: [Colour, number, number, Entity["facing"], boolean][];
   killCooldown: number; meetingCooldown: number; sabotageCd: number;
   meetingPhase: 0 | 1 | 2; meetingTimer: number; meetingTrigger: Colour | null;
-  votes: [Colour, Colour | null][]; dialogue: { colour: Colour; text: string }[];
+  votes: [Colour, Colour | null][]; dialogue: { colour: Colour; text: string; ai?: boolean }[];
   ejectTimer: number; ejected: Colour | null;
   night: boolean; reactorCritical: boolean; reactorTimer: number;
   hidden: Colour[]; tasksDone: number; preGameTimer: number; log: number;
@@ -142,7 +142,7 @@ export class Sim {
   meetingTrigger: Colour | null = null;
   votes = new Map<Colour, Colour | null>();
   dialogueOrder: Colour[] = [];
-  dialogueMessages: { colour: Colour; text: string }[] = [];
+  dialogueMessages: { colour: Colour; text: string; ai?: boolean }[] = [];
   spoken = new Set<Colour>();
 
   ejectTimer = 0;
@@ -746,14 +746,15 @@ export class Sim {
         if (!this.isHuman(c) && !this.spoken.has(c) && this.ent(c).alive) {
           const act = this.agentAction(c);
           if (act.type === "SPEAK") {
-            this.dialogueMessages.push({ colour: c, text: act.data });
             const speaker = this.agents.get(c);
+            const ai = speaker instanceof SimpleAgent && speaker.intent?.source === "llm" && speaker.intent.line === act.data;
+            this.dialogueMessages.push({ colour: c, text: act.data, ...(ai ? { ai: true } : {}) });
             if (speaker instanceof SimpleAgent && speaker.intent) for (const listener of this.aliveColours()) {
               if (listener === c || this.humans.has(listener)) continue;
               const agent = this.agents.get(listener); if (agent instanceof SimpleAgent) agent.hear(speaker.intent);
             }
             this.spoken.add(c);
-            this.log("speak", `[${c}]: ${act.data}`, { agent: c, message: act.data });
+            this.log("speak", `[${c}]: ${act.data}`, { agent: c, message: act.data, ...(ai ? { ai: true } : {}) });
             break;
           }
         }

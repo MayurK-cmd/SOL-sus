@@ -45,6 +45,7 @@ flowchart TB
   UI <-->|"snapshots · events · voice"| Relay
   UI -->|"pages · /api/agent"| Web
   Web -->|"agent dialogue"| LLM
+  Relay -->|"meeting speech"| LLM
   Wallet -->|"bets · claims · tokens"| Solana
   SK -->|"popup-free bets"| Solana
   Relay -->|"open market · delegate"| Solana
@@ -234,6 +235,7 @@ key is an Azure secret mounted as a file and never appears in the repository or 
 | --- | --- |
 | `src/engine/sim.ts` | The simulation: movement, tasks, kills, meetings, votes, win conditions |
 | `src/engine/agents.ts`, `strategy.ts`, `llm.ts` | Agent behaviour, strategy and optional LLM dialogue |
+| `src/server/agent-brain.ts`, `llm-provider.ts` | Per-agent LLM meeting speech on the relay, and the shared provider client |
 | `server/rooms.ts` | Rooms, seats, match loop, market gating, MagicBlock hooks |
 | `server/rollup-match.ts` | Rollup lifecycle: delegate, VRF seed, ticks, commit + Magic Action |
 | `server/live-markets.ts` | Base-layer live market client (create, read, resolve) |

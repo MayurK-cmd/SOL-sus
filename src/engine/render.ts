@@ -325,6 +325,7 @@ function drawMeeting(ctx: CanvasRenderingContext2D, sim: Sim, view: RenderView, 
     let y = 120;
     for (const m of sim.dialogueMessages.slice(-10)) {
       text(ctx, `[${m.colour}]:`, 60, y, 22, COLOUR_RGB[m.colour]);
+      if (m.ai) text(ctx, "AI", 30, y + 4, 12, "rgb(160,140,255)");
       const msg = m.text.length < 92 ? m.text : m.text.slice(0, 89) + "...";
       text(ctx, msg, 194, y + 4, 18, "rgb(230,230,230)");
       y += 39;

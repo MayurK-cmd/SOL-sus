@@ -146,6 +146,17 @@ per meeting, with a maximum of eight requests per match, including retries. Full
 The host must also enable LLM agents in the lobby or game toolbar. Restart `npm run dev` or rebuild after
 changing the mode. For an OpenAI-compatible provider, configure `LLM_PROVIDER=openai`, `LLM_BASE_URL`,
 `LLM_MODEL` and `LLM_API_KEY`; `OPENAI_API_KEY` remains a fallback. Anthropic and Ollama are also supported.
+**Per-agent speech on the relay.** When the game server (`npm run mp-server`, or `solsus-relay` on Azure) has
+`LLM_MODE` set to `lite` or `full` and its own provider key, each agent in an online or hosted match gets a separate
+LLM call as a meeting opens (`src/server/agent-brain.ts`). The prompt holds only what that agent knows: its own
+role, persona, the stance its rule-based controller chose, its own suspicions and the public meeting facts. Crew
+prompts never contain anyone else's role. Replies must keep the stance and name no other players, or the agent's own
+line is used, as it is after a 4 s timeout or once `LLM_MAX_CALLS_PER_MATCH` (default 60) is spent. Eyewitness
+reports keep their exact wording. The LLM changes words only: actions and votes stay rule-based, so outcomes and
+replays are unchanged. LLM lines show an "AI" tag in the meeting view, and the match record keeps each line's source
+with the model, a prompt hash and latency (`speechAi`, `speechLog`). The default Anthropic model is
+`claude-haiku-5-5`.
+
 AI task completion is simulated. The agent API is not authenticated or rate-limited, so protect public
 hosting and set appropriate provider spending limits.
 
