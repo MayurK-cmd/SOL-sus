@@ -10,7 +10,10 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
+import {
+  ComputeBudgetProgram, Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionExpiredBlockheightExceededError,
+  TransactionInstruction,
+} from "@solana/web3.js";
 
 const PROGRAM_ID = new PublicKey(process.env.NEXT_PUBLIC_SOLSUS_PROGRAM_ID ?? "697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB");
 const BASE_RPC = process.env.SOLANA_RPC_URL ?? process.env.NEXT_PUBLIC_SOLANA_RPC_URL ?? "https://rpc.magicblock.app/devnet";
@@ -52,17 +55,31 @@ function keypair(): Keypair {
 
 const meta = (pubkey: PublicKey, isSigner: boolean, isWritable: boolean) => ({ pubkey, isSigner, isWritable });
 
+// Base-layer devnet drops fee-less transactions when it is busy; rollups need no priority fee.
+const PRIORITY_MICRO_LAMPORTS = Number(process.env.SOLANA_PRIORITY_MICRO_LAMPORTS ?? 20_000);
+const isBaseLayer = (conn: Connection) => conn.rpcEndpoint === BASE_RPC;
+
 async function send(conn: Connection, ix: TransactionInstruction): Promise<string> {
   const k = keypair();
-  const tx = new Transaction().add(ix);
-  tx.feePayer = k.publicKey;
-  const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash();
-  tx.recentBlockhash = blockhash;
-  tx.sign(k);
-  const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: false });
-  const confirmation = await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
-  if (confirmation.value.err) throw new Error(`Solana transaction ${sig} failed: ${JSON.stringify(confirmation.value.err)}`);
-  return sig;
+  for (let attempt = 1; ; attempt++) {
+    const tx = new Transaction();
+    if (isBaseLayer(conn) && PRIORITY_MICRO_LAMPORTS > 0) tx.add(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: PRIORITY_MICRO_LAMPORTS }));
+    tx.add(ix);
+    tx.feePayer = k.publicKey;
+    const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash();
+    tx.recentBlockhash = blockhash;
+    tx.sign(k);
+    const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: false });
+    try {
+      const confirmation = await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
+      if (confirmation.value.err) throw new Error(`Solana transaction ${sig} failed: ${JSON.stringify(confirmation.value.err)}`);
+      return sig;
+    } catch (e) {
+      // An expired blockhash means the transaction never landed, so resending it is safe.
+      if (attempt < 3 && e instanceof TransactionExpiredBlockheightExceededError) continue;
+      throw e;
+    }
+  }
 }
 const ix = (keys: ReturnType<typeof meta>[], data: Buffer) => new TransactionInstruction({ programId: PROGRAM_ID, keys, data });
 
@@ -80,17 +97,33 @@ function delegateKeys(target: PublicKey) {
   ];
 }
 
-interface ActiveGame { id: number; conn: Connection; er: Connection; markets: Record<string, number>; colours: string[] }
+interface ActiveGame { id: number; conn: Connection; er: Connection; markets: Record<string, number>; colours: string[]; delegated: boolean }
 const games = new Map<number, ActiveGame>();
 
+/**
+ * Rollup endpoint of a delegated account, from the Magic Router's JSON-RPC getDelegationStatus.
+ * Retries briefly: the router can take a moment to see a fresh delegation. Throws instead of
+ * falling back to the base layer, where every write to the delegated account would fail.
+ */
 async function erEndpoint(target: PublicKey): Promise<string> {
-  try {
-    const r = await fetch(`${ROUTER}delegation_status?account=${target.toBase58()}`, { signal: AbortSignal.timeout(5000) });
-    const j = (await r.json()) as { fqdn?: string };
-    return j.fqdn ?? BASE_RPC;
-  } catch {
-    return BASE_RPC;
+  let last = "no answer";
+  for (let attempt = 0; attempt < 10; attempt++) {
+    try {
+      const r = await fetch(ROUTER, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getDelegationStatus", params: [target.toBase58()] }),
+        signal: AbortSignal.timeout(5000),
+      });
+      const j = (await r.json()) as { result?: { isDelegated?: boolean; fqdn?: string }; error?: { message?: string } };
+      if (j.result?.isDelegated && j.result.fqdn) return j.result.fqdn.replace(/\/+$/, "");
+      last = j.error?.message ?? JSON.stringify(j.result ?? j);
+    } catch (e) {
+      last = e instanceof Error ? e.message : String(e);
+    }
+    await new Promise((r) => setTimeout(r, 1000));
   }
+  throw new Error(`Magic Router has no rollup for ${target.toBase58()}: ${last}`);
 }
 
 export async function startOnChain(colours: string[], gameHashHex: string) {
@@ -125,18 +158,26 @@ export async function startOnChain(colours: string[], gameHashHex: string) {
   }
   log.push(`${idx} markets created`);
 
+  // start_game runs on the base layer before delegation: once delegated, the base-layer
+  // GameState is owned by the delegation program and the program rejects it.
+  await send(conn, ix([meta(gamePda(id), false, true), meta(k.publicKey, true, false)], Buffer.concat([disc("start_game"), u64(id)])));
+
+  // Only the GameState goes to the rollup, where ticks and finish_game run. Markets stay on the
+  // base layer (place_bet is closed for these markets) and resolve there once the game is back:
+  // committing the game together with every market exceeds MagicBlock's commit-intent size
+  // limit (custom error 0xA0000002) and would leave the match stuck on the rollup.
   let erUrl = BASE_RPC;
+  let delegated = false;
   try {
     await send(conn, ix(delegateKeys(gamePda(id)), Buffer.concat([disc("delegate_game"), u64(id)])));
-    for (const i of Object.values(markets)) await send(conn, ix(delegateKeys(marketPda(id, i)), Buffer.concat([disc("delegate_market"), u64(id), u8(i)])));
+    delegated = true;
     erUrl = await erEndpoint(gamePda(id));
     log.push(`delegated to ER ${erUrl}`);
   } catch (e) {
     log.push(`delegation failed (continuing on base layer): ${e instanceof Error ? e.message : e}`);
   }
-  await send(conn, ix([meta(gamePda(id), false, true), meta(k.publicKey, true, false)], Buffer.concat([disc("start_game"), u64(id)])));
-  games.set(id, { id, conn, er: new Connection(erUrl, "confirmed"), markets, colours });
-  return { gameId: id, markets, log };
+  games.set(id, { id, conn, er: new Connection(erUrl, "confirmed"), markets, colours, delegated });
+  return { gameId: id, markets, erUrl, delegated, log };
 }
 
 export async function tickOnChain(gameId: number, type: string, agent: string, data: unknown) {
@@ -210,19 +251,21 @@ export async function endOnChain(gameId: number, winner: "CREW" | "IMPOSTER", im
 
   await send(g.er, ix([meta(gamePda(gameId), false, true), meta(k.publicKey, true, false)],
     Buffer.concat([disc("finish_game"), u64(gameId), str(imposter), str(winner), vec(indices.map((i) => bool(outcomes.get(i)!)))])));
-  await send(g.er, ix([
-    meta(k.publicKey, true, true), meta(gamePda(gameId), false, true), meta(MAGIC_PROGRAM, false, false), meta(MAGIC_CONTEXT, false, true),
-    ...indices.map((i) => meta(marketPda(gameId, i), false, true)),
-  ], disc("commit_and_undelegate_game")));
+  let commitSig: string | null = null;
+  if (g.delegated) {
+    commitSig = await send(g.er, ix([
+      meta(k.publicKey, true, true), meta(gamePda(gameId), false, true), meta(MAGIC_PROGRAM, false, false), meta(MAGIC_CONTEXT, false, true),
+    ], disc("commit_and_undelegate_game")));
 
-  // wait for the GameState to be owned by the program on the base layer again
-  let back = false;
-  for (let n = 0; n < 60 && !back; n++) {
-    const info = await g.conn.getAccountInfo(gamePda(gameId));
-    back = !!info && info.owner.equals(PROGRAM_ID);
-    if (!back) await new Promise((r) => setTimeout(r, 1000));
+    // wait for the GameState to be owned by the program on the base layer again
+    let back = false;
+    for (let n = 0; n < 90 && !back; n++) {
+      const info = await g.conn.getAccountInfo(gamePda(gameId));
+      back = !!info && info.owner.equals(PROGRAM_ID);
+      if (!back) await new Promise((r) => setTimeout(r, 1000));
+    }
+    if (!back) throw new Error("GameState did not return to base layer within 90s");
   }
-  if (!back) throw new Error("GameState did not return to base layer within 60s");
   for (const i of indices) {
     await send(g.conn, ix([meta(gamePda(gameId), false, false), meta(marketPda(gameId, i), false, true), meta(k.publicKey, true, false)],
       Buffer.concat([disc("resolve_market_base"), u64(gameId), u8(i), bool(outcomes.get(i)!)])));
@@ -231,5 +274,5 @@ export async function endOnChain(gameId: number, winner: "CREW" | "IMPOSTER", im
     (e) => `prize distribution skipped: ${e instanceof Error ? e.message : String(e)}`,
   );
   games.delete(gameId);
-  return { resolved: indices.length, prizeNote };
+  return { resolved: indices.length, prizeNote, commitSig };
 }
