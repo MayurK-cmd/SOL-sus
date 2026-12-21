@@ -34,6 +34,26 @@ MagicBlock runs the match:
 - **Session keys.** *Quick bets*: one wallet approval creates a one-hour key with a small stake budget.
   Bets and claims then need no wallet popup, and payouts always go to the wallet.
 
+## Theme: Play the Market
+
+Blitz v11 asks for apps where users trade, collect, compete and win assets they actually own. SolSus has
+three on-chain markets, all run by the Anchor program on devnet:
+
+- **Trade: live prediction markets.** Every hosted match opens a 60-second YES/NO market on "crew wins"
+  (`create_live_market`, `place_live_bet`). The odds move with the pools, and a Magic Action settles the
+  market in the same transaction that commits the rollup game.
+- **Collect: agent tokens.** Each AI agent has a token that users buy and sell on a price the agent's
+  match stats drive (`create_agent_token`, `buy_agent_tokens`, `sell_agent_tokens`,
+  `update_agent_token_stats`).
+- **Compete and win: payouts and prize pools.** Winning bettors claim SOL straight to their own wallet
+  (`claim_live_bet`). Prize pools pay holders of winning agents' tokens pro-rata (`create_prize_pool`,
+  `distribute_prize_rewards`, `claim_prize_reward`). Session keys only spend a capped stake budget, and
+  payouts always land in the user's wallet.
+
+MagicBlock is what makes this a fair market. VRF draws the match seed after betting closes, so no one can
+know the outcome while trading is open. The match runs gasless on an Ephemeral Rollup, and a Magic Action
+settles the market on Solana.
+
 ## Screenshots
 
 ![Betting open on a hosted match, with the MagicBlock panel](screenshots/predictions.webp)
