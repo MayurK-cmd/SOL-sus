@@ -146,6 +146,23 @@ per meeting, with a maximum of eight requests per match, including retries. Full
 The host must also enable LLM agents in the lobby or game toolbar. Restart `npm run dev` or rebuild after
 changing the mode. For an OpenAI-compatible provider, configure `LLM_PROVIDER=openai`, `LLM_BASE_URL`,
 `LLM_MODEL` and `LLM_API_KEY`; `OPENAI_API_KEY` remains a fallback. Anthropic and Ollama are also supported.
+**Per-agent speech on the relay.** When the game server (`npm run mp-server`, or `solsus-relay` on Azure) has
+`LLM_MODE` set to `lite` or `full` and its own provider key, each agent in an online or hosted match gets a separate
+LLM call as a meeting opens (`src/server/agent-brain.ts`). The prompt holds only what that agent knows: its own
+role, persona, the stance its rule-based controller chose, its own suspicions and the public meeting facts. Crew
+prompts never contain anyone else's role. Replies must keep the stance and name no other players, or the agent's own
+line is used, as it is after a 4 s timeout or once `LLM_MAX_CALLS_PER_MATCH` (default 60) is spent. Eyewitness
+reports keep their exact wording. The LLM changes words only: actions and votes stay rule-based, so outcomes and
+replays are unchanged. LLM lines show an "AI" tag in the meeting view, and the match record keeps each line's source
+with the model, a prompt hash and latency (`speechAi`, `speechLog`). The default Anthropic model is
+`claude-haiku-5-5`.
+
+**Any LLM.** Anthropic, OpenAI, OpenRouter, Groq, Gemini, DeepSeek, Mistral, Cerebras, xAI, Together, Fireworks,
+LM Studio, vLLM and Ollama have presets, and any OpenAI-compatible endpoint works through `LLM_BASE_URL`. For everything
+else, or for fallbacks, budgets and load balancing, run a [LiteLLM](https://github.com/BerriAI/litellm) proxy
+(`LLM_PROVIDER=litellm`, starter config in `docs/litellm.config.yaml`). `LLM_MODELS_BY_COLOUR` gives each colour its own
+model. All settings are in [docs/LLM.md](docs/LLM.md).
+
 AI task completion is simulated. The agent API is not authenticated or rate-limited, so protect public
 hosting and set appropriate provider spending limits.
 
@@ -276,7 +293,7 @@ Copy `.env.example` to `.env.local` to configure the optional pieces:
 
 | Feature                   | Variables                                                                                                                                                         |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| LLM agents                | `LLM_MODE`, `LLM_PROVIDER` (`openai` / `anthropic` / `ollama`), `LLM_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_URL`   |
+| LLM agents ([docs/LLM.md](docs/LLM.md)) | `LLM_MODE`, `LLM_PROVIDER` (`anthropic` / `openai` / `litellm` / `ollama` / presets), `LLM_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_URL`   |
 | Online rooms and Spectate | `NEXT_PUBLIC_MP_URL` (same host on port 3001, using `wss` on HTTPS). Set `MP_HOST`, `PORT`, `MP_STATE_DIR` and `MP_WEB_URL` on the game server process as needed. |
 | Solana                    | `NEXT_PUBLIC_SOLANA_RPC_URL`, `NEXT_PUBLIC_SOLSUS_PROGRAM_ID`                                                                                                     |
 | Record matches on chain   | `CHAIN_WRITER=1`, `SOLANA_KEYPAIR_PATH`, `CHAIN_API_KEY`, `MAGICBLOCK_ROUTER_URL`                                                                                 |

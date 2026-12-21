@@ -1,6 +1,7 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { COLOURS, type Colour } from "../src/engine/constants";
 import { LlmBrain } from "../src/engine/llm";
+import { ServerBrain, type SpeechEvent } from "../src/server/agent-brain";
 import { BUILD_LLM_MODE } from "../src/engine/llm-mode.generated";
 import { mulberry32, shuffle } from "../src/engine/rng";
 import { Sim, type HumanInput, type MapData } from "../src/engine/sim";
@@ -21,6 +22,10 @@ export interface MatchRecord {
   steps: number;
   commands: [number, Colour, Command][];
   speech?: string[];
+  /** Parallel to speech: true where a server-side LLM wrote the line. */
+  speechAi?: boolean[];
+  /** One entry per LLM attempt: source, model, prompt hash and latency. */
+  speechLog?: SpeechEvent[];
 }
 
 const idle = (): HumanInput => ({ left: false, right: false, up: false, down: false, kill: false, frozen: false });
@@ -30,14 +35,21 @@ const idle = (): HumanInput => ({ left: false, right: false, up: false, down: fa
 export class Match {
   readonly sim: Sim;
   readonly gas = new Set<Colour>();
-  private brain?: LlmBrain;
+  private brain?: LlmBrain | ServerBrain;
   private lastInput = new Map<Colour, number>();
   private constructor(map: MapData, readonly record: MatchRecord) {
     const humans = Object.values(record.assign);
     this.sim = new Sim(map, { seed: record.seed, humans, preGameTicks: humans.length ? 0 : undefined });
-    if (record.llm && BUILD_LLM_MODE !== "off") {
-      const url = new URL("/api/agent", process.env.MP_WEB_URL || "http://localhost:3000");
-      this.brain = new LlmBrain(BUILD_LLM_MODE, (_, init) => fetch(url, init));
+    const mode = process.env.LLM_MODE ?? BUILD_LLM_MODE;
+    if (record.llm && mode !== "off") {
+      // Prefer per-agent speech written on the relay when it holds a provider key;
+      // otherwise fall back to the web app's batched rewrite endpoint.
+      if (ServerBrain.enabled()) {
+        this.brain = new ServerBrain({ maxCalls: Number(process.env.LLM_MAX_CALLS_PER_MATCH) || 60 });
+      } else if (BUILD_LLM_MODE !== "off") {
+        const url = new URL("/api/agent", process.env.MP_WEB_URL || "http://localhost:3000");
+        this.brain = new LlmBrain(BUILD_LLM_MODE, (_, init) => fetch(url, init));
+      }
     }
   }
 
@@ -66,7 +78,9 @@ export class Match {
     let line = 0;
     for (const e of sim.fullLog) {
       if (e.kind !== "speak") continue;
+      const ai = record.speechAi?.[line];
       const text = record.speech?.[line++];
+      if (ai && e.data) e.data.ai = true;
       if (text && e.data) {
         e.text = text;
         e.data.message = text.slice(text.indexOf("]: ") + 3);
@@ -74,14 +88,21 @@ export class Match {
     }
     if (sim.phase === "meeting") {
       const lines = sim.fullLog.filter(e => e.kind === "speak").slice(-sim.dialogueMessages.length);
-      sim.dialogueMessages.forEach((m, i) => { m.text = String(lines[i]?.data?.message ?? m.text); });
+      sim.dialogueMessages.forEach((m, i) => { m.text = String(lines[i]?.data?.message ?? m.text); if (lines[i]?.data?.ai) m.ai = true; });
     }
     for (const c of sim.humans) game.release(c);
     return game;
   }
 
   save(): MatchRecord {
-    if (this.brain) this.record.speech = this.sim.fullLog.filter(e => e.kind === "speak").map(e => e.text);
+    if (this.brain) {
+      const spoken = this.sim.fullLog.filter(e => e.kind === "speak");
+      this.record.speech = spoken.map(e => e.text);
+      if (this.brain instanceof ServerBrain) {
+        this.record.speechAi = spoken.map(e => e.data?.ai === true);
+        this.record.speechLog = this.brain.events;
+      }
+    }
     return this.record;
   }
 

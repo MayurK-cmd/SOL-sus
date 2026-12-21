@@ -1,0 +1,56 @@
+# LiteLLM proxy config for SOL-sus agents (see docs/LLM.md).
+#
+#   docker run --rm -p 4000:4000 \
+#     -v "$PWD/docs/litellm.config.yaml:/app/config.yaml" \
+#     -e LITELLM_MASTER_KEY -e ANTHROPIC_API_KEY -e GEMINI_API_KEY -e GROQ_API_KEY \
+#     ghcr.io/berriai/litellm:main-stable --config /app/config.yaml
+#
+# Then point the relay (and web app) at it:
+#   LLM_PROVIDER=litellm  LITELLM_BASE_URL=http://localhost:4000  LITELLM_API_KEY=$LITELLM_MASTER_KEY
+#   LLM_MODEL=solsus-agent
+#
+# Keys are read from the proxy's environment (os.environ/...); never commit them here.
+# Delete the entries you have no key for.
+
+model_list:
+  # Two deployments under one name: LiteLLM load-balances between them.
+  - model_name: solsus-agent
+    litellm_params:
+      model: anthropic/claude-haiku-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+  - model_name: solsus-agent
+    litellm_params:
+      model: gemini/gemini-2.5-flash-lite
+      api_key: os.environ/GEMINI_API_KEY
+
+  # Used when solsus-agent fails (see fallbacks below).
+  - model_name: solsus-fast
+    litellm_params:
+      model: groq/llama-3.1-8b-instant
+      api_key: os.environ/GROQ_API_KEY
+
+  # Optional extra names, e.g. for LLM_MODELS_BY_COLOUR={"Red":"solsus-local","Blue":"solsus-agent"}.
+  # - model_name: solsus-local
+  #   litellm_params:
+  #     model: ollama/llama3.2
+  #     api_base: http://host.docker.internal:11434
+  # - model_name: solsus-azure
+  #   litellm_params:
+  #     model: azure/<your-deployment>
+  #     api_base: os.environ/AZURE_API_BASE
+  #     api_key: os.environ/AZURE_API_KEY
+  #     api_version: "2024-10-21"
+  # - model_name: solsus-bedrock
+  #   litellm_params:
+  #     model: bedrock/anthropic.claude-3-5-haiku-20241022-v1:0
+  #     aws_region_name: us-east-1
+
+litellm_settings:
+  drop_params: true        # silently drop parameters a provider does not support
+  request_timeout: 2       # leaves time for the fallback inside the game's 4 s budget (LLM_TIMEOUT_MS)
+  num_retries: 0
+  fallbacks:
+    - solsus-agent: ["solsus-fast"]
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
