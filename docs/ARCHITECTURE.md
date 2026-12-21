@@ -16,19 +16,24 @@ Rollups, VRF, Magic Actions and session keys. This page shows how they fit and w
 ## System overview
 
 ```mermaid
-flowchart LR
+flowchart TB
   subgraph Client["Browser · Next.js app"]
+    direction LR
     UI["Pages and canvas<br/>play · watch · bet · trade"]
     Wallet["Wallet picker<br/>Backpack · Solflare · Phantom · MetaMask"]
     SK["Session key<br/>sealed in IndexedDB"]
   end
 
   subgraph Azure["Azure Container Apps"]
+    direction LR
     Web["solsus-web<br/>Next.js + API routes"]
     Relay["solsus-relay<br/>WebSocket rooms · 60 Hz sim"]
   end
 
+  LLM["LLM provider<br/>OpenAI · Anthropic · Ollama"]
+
   subgraph MB["MagicBlock"]
+    direction LR
     Router["Magic Router"]
     ER["Ephemeral Rollup<br/>devnet-as"]
     VRF["VRF oracle"]
@@ -36,17 +41,16 @@ flowchart LR
   end
 
   Solana[("Solana devnet<br/>SolSus program")]
-  LLM["LLM provider<br/>OpenAI · Anthropic · Ollama"]
 
-  UI <-->|"snapshots · events · voice signalling"| Relay
+  UI <-->|"snapshots · events · voice"| Relay
   UI -->|"pages · /api/agent"| Web
   Web -->|"agent dialogue"| LLM
   Wallet -->|"bets · claims · tokens"| Solana
   SK -->|"popup-free bets"| Solana
-  Relay -->|"markets · delegate"| Solana
-  Relay -->|"where is the game?"| Router
-  Relay -->|"seed · ticks · finish · commit"| ER
-  ER <--> VRF
+  Relay -->|"open market · delegate"| Solana
+  Relay -->|"locate game"| Router
+  Relay -->|"seed · ticks · commit"| ER
+  VRF -->|"seed callback"| ER
   ER -->|"commit + Magic Action"| DLP
   DLP -->|"settle market"| Solana
 ```
@@ -141,8 +145,8 @@ the wallet. The program reads the token itself instead of linking the GPL-licens
 
 ```mermaid
 erDiagram
-  LIVE_MARKET ||--o{ LIVE_POSITION : "holds stakes of"
-  LIVE_MARKET ||--|| GAME_STATE : "settled from (same match id)"
+  LIVE_MARKET ||--o{ LIVE_POSITION : stakes
+  LIVE_MARKET ||--|| GAME_STATE : "settled by"
   WALLET ||--o{ LIVE_POSITION : owns
   WALLET ||--o{ SESSION_TOKEN_V2 : authorises
 
