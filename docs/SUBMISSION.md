@@ -34,6 +34,13 @@ MagicBlock runs the match:
 - **Session keys.** *Quick bets*: one wallet approval creates a one-hour key with a small stake budget.
   Bets and claims then need no wallet popup, and payouts always go to the wallet.
 
+## Screenshots
+
+![Betting open on a hosted match, with the MagicBlock panel](screenshots/predictions.webp)
+![The same match settled by a Magic Action](screenshots/settled.webp)
+
+Full set, from wallet picker to settlement: [SCREENSHOTS.md](SCREENSHOTS.md).
+
 ## Proof: a real match on the hosted site
 
 Match game [`DWVkEJMD…`](https://explorer.solana.com/address/DWVkEJMDFN63rEBmR6NS5yTK5sRF2HmYzgrKp97753bV?cluster=devnet), market [`GeCNu74v…`](https://explorer.solana.com/address/GeCNu74vuvxwkYoAPRzKYMsNb6qsjFke5GRmUeZh4eqY?cluster=devnet), relay authority [`7WNoREAG…`](https://explorer.solana.com/address/7WNoREAGhUwsxJ8AhgMS2iRQAEe9ZFkP2bd2qC2GU2Mr?cluster=devnet).
