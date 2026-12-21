@@ -40,6 +40,7 @@ COPY --from=build --chown=node:node /app/public ./public
 COPY --from=build --chown=node:node /app/src/data ./src/data
 COPY --from=build --chown=node:node /app/server ./server
 COPY --from=build --chown=node:node /app/src/engine ./src/engine
+COPY --from=build --chown=node:node /app/src/chain ./src/chain
 RUN mkdir .mp-state && chown node:node .mp-state
 USER node
 EXPOSE 3000 3001
