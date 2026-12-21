@@ -438,3 +438,9 @@ body { background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%
   .colour-options button { font-size: 11px; }
   .solo-setup .player-controls { grid-template-columns: 1fr; }
 }
+.session-key { margin-top: 12px; border-top: 1px solid rgba(173, 192, 223, 0.18); padding-top: 10px; }
+.session-key p { font-size: 13px; }
+.mb-proof { padding: 12px 0 0; }
+.mb-proof h4 { margin: 0 0 6px; font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; color: #9fd6ff; }
+.mb-proof ul { margin: 0; padding-left: 18px; color: #adc0df; font-size: 13px; line-height: 1.6; }
+.mb-proof a { color: #9fd6ff; }

@@ -1,5 +1,5 @@
 "use client";
-import { Connection, PublicKey, Transaction } from "@solana/web3.js";
+import { Connection, PublicKey, Transaction, type Signer } from "@solana/web3.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RPC_URL } from "~/chain/program";
 
@@ -285,12 +285,14 @@ export function useWallet() {
     try { window.localStorage.removeItem(STORAGE_KEY); } catch { /* noop */ }
   }, []);
 
-  const sendTx = useCallback(
-    async (...ixs: Transaction["instructions"]) => {
+  /** Wallet-signed transaction, optionally co-signed first by local keys (e.g. a new session key). */
+  const sendTxWith = useCallback(
+    async (cosigners: Signer[], ...ixs: Transaction["instructions"]) => {
       const a = active.current;
       if (!a) throw new Error("Connect a wallet first (Backpack, Solflare, Phantom or MetaMask)");
       const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
       const tx = new Transaction({ recentBlockhash: blockhash, feePayer: a.publicKey }).add(...ixs);
+      if (cosigners.length) tx.partialSign(...cosigners);
       const serialized = tx.serialize({ requireAllSignatures: false, verifySignatures: false });
       const confirm = async (sig: string) => {
         const result = await connection.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
@@ -322,6 +324,7 @@ export function useWallet() {
     },
     [connection],
   );
+  const sendTx = useCallback((...ixs: Transaction["instructions"]) => sendTxWith([], ...ixs), [sendTxWith]);
 
   return {
     connection,
@@ -332,6 +335,7 @@ export function useWallet() {
     connect,
     disconnect,
     sendTx,
+    sendTxWith,
     error,
   };
 }

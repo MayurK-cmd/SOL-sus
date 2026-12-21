@@ -3,7 +3,7 @@ seeds = true
 skip-lint = false
 
 [programs.devnet]
-solsus_solana = "697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB"
+solsus_solana = "FVktrRU44suzeB4cc2wRua9ho3Q259nxnwBdrAdu2PeK"
 
 [registry]
 url = "https://api.apr.dev"

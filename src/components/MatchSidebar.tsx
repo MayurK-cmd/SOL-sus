@@ -4,6 +4,8 @@ import { PublicKey } from "@solana/web3.js";
 import { accountDisc, type AgentTokenState, buyAgentTokensIx, decodeAgentToken, decodeBet, fmtSol, PROGRAM_ID } from "~/chain/program";
 import { liveBetIx, liveClaimIx, liveMarketPda, livePositionPda } from "~/chain/live-market";
 import { useWallet } from "~/hooks/useWallet";
+import { useSessionKey } from "~/hooks/useSessionKey";
+import MagicBlockProof from "./MagicBlockProof";
 import type { SimEvent } from "~/engine/sim";
 import MatchLog from "./MatchLog";
 
@@ -54,7 +56,8 @@ export default function MatchSidebar({ events, phase, colours, active, matchId, 
 }
 
 export function LivePrediction({ matchId, authority }: { matchId: string; authority?: string }) {
-  const { connection, publicKey, connect, sendTx } = useWallet();
+  const { connection, publicKey, connect, sendTx, sendTxWith } = useWallet();
+  const session = useSessionKey(connection, publicKey, sendTxWith);
   const [market, setMarket] = useState<{ closesAt: number; refundAt: number; status: number; yes: bigint; no: bigint } | null>(null);
   const [position, setPosition] = useState<ReturnType<typeof decodeBet> | null>(null);
   const [amount, setAmount] = useState("0.01");
@@ -84,13 +87,17 @@ export function LivePrediction({ matchId, authority }: { matchId: string; author
       setBusy(true);
       const auth = new PublicKey(authority);
       let sig: string;
-      if (action === "claim") sig = await sendTx(await liveClaimIx(matchId, auth, publicKey));
+      if (action === "claim") sig = session.active
+        ? await session.send(await liveClaimIx(matchId, auth, publicKey, session.key!.publicKey))
+        : await sendTx(await liveClaimIx(matchId, auth, publicKey));
       else {
         if (!/^\d+(\.\d{1,9})?$/.test(amount)) throw new Error("Enter a SOL amount with at most 9 decimal places");
         const [whole, fraction = ""] = amount.split(".");
         const lamports = BigInt(whole) * 1_000_000_000n + BigInt(fraction.padEnd(9, "0"));
         if (lamports <= 0n || lamports > 18446744073709551615n) throw new Error("Invalid amount");
-        sig = await sendTx(await liveBetIx(matchId, auth, publicKey, action === "yes", lamports));
+        sig = session.active
+          ? await session.send(await liveBetIx(matchId, auth, publicKey, action === "yes", lamports, session.key!.publicKey))
+          : await sendTx(await liveBetIx(matchId, auth, publicKey, action === "yes", lamports));
         try {
           const old = JSON.parse(localStorage.getItem("solsus.live-markets.v1") ?? "[]");
           const entries = Array.isArray(old) ? old.filter((v: { matchId?: string; authority?: string }) => v?.matchId !== matchId || v?.authority !== authority) : [];
@@ -100,6 +107,11 @@ export function LivePrediction({ matchId, authority }: { matchId: string; author
       await refresh();
       setMessage(`Confirmed: ${sig.slice(0, 16)}…`);
     } catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  }
+  async function run(fn: () => Promise<unknown>, done: string) {
+    try { setBusy(true); await fn(); setMessage(done); }
+    catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   }
   const open = market && market.status === 0 && now < market.closesAt;
@@ -112,7 +124,13 @@ export function LivePrediction({ matchId, authority }: { matchId: string; author
       {position && <p>Your stake: YES {fmtSol(position.yesAmount)} · NO {fmtSol(position.noAmount)} SOL{position.claimed ? " · claimed" : ""}</p>}
       {open && <><input className="bet-input" aria-label="Stake in SOL" value={amount} onChange={e => setAmount(e.target.value)} /><div className="bet-buttons"><button className="bet-btn yes" disabled={busy} onClick={() => void transact("yes")}>YES</button><button className="bet-btn no" disabled={busy} onClick={() => void transact("no")}>NO</button></div></>}
       {claimable && <button className="btn small" disabled={busy} onClick={() => void transact("claim")}>Claim payout or refund</button>}
+      {publicKey && <div className="session-key">
+        {session.active
+          ? <p>Quick bets on · session key {session.key!.publicKey.toBase58().slice(0, 4)}… · {fmtSol(BigInt(session.balance))} SOL left · until {new Date(session.validUntil * 1000).toLocaleTimeString()} <button className="btn small" disabled={busy} onClick={() => void run(session.end, "Session ended; unused SOL returned to your wallet.")}>End session</button></p>
+          : <p><button className="btn small" disabled={busy} onClick={() => void run(() => session.enable(50_000_000n), "Quick bets on: bets and claims no longer need a wallet popup.")}>Enable quick bets</button> One wallet approval creates a MagicBlock session key with a 0.05 SOL stake budget for one hour; payouts always go to your wallet.</p>}
+      </div>}
     </>}
+    {market && <MagicBlockProof matchId={matchId} authority={authority} settled={market.status !== 0} />}
     {message && <p role="status">{message}</p>}
   </div>;
 }

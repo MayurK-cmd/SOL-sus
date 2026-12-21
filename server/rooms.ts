@@ -7,6 +7,7 @@ import type { LiveMatch, LobbyPlayer } from "../src/net/room";
 import { playerEvent } from "../src/engine/public-events";
 import { Match, type MatchRecord } from "./match";
 import { LiveMarkets } from "./live-markets";
+import { RollupMatches } from "./rollup-match";
 
 export const PUBLIC_MATCH = "spectate";
 export const GRACE_MS = 90_000;
@@ -69,6 +70,10 @@ export class GameRoom {
   private listed = false;
   private marketReady = false;
   private marketDone = false;
+  // MagicBlock: the match's GameState on an Ephemeral Rollup, its VRF seed and Magic Action settlement.
+  private readonly rollup?: RollupMatches;
+  private rollupOpen = false;
+  private seeded = false;
   private marketBusy = false;
   private marketRetryAt = 0;
   private marketHeartbeatAt = 0;
@@ -76,6 +81,7 @@ export class GameRoom {
   constructor(readonly code: string, readonly maxPlayers: number, private map: MapData,
               private persist: (room: GameRoom) => void, private remove: (room: GameRoom) => void,
               private markets?: LiveMarkets) {
+    if (markets && process.env.MAGICBLOCK_ROLLUP !== "0") this.rollup = new RollupMatches(markets);
     if (code !== PUBLIC_MATCH) this.crew = new CrewLobby(randomInt(2 ** 32));
   }
 
@@ -206,6 +212,8 @@ export class GameRoom {
     this.finalSent = false;
     this.marketReady = false;
     this.marketDone = false;
+    this.rollupOpen = false;
+    this.seeded = false;
     this.marketBusy = false;
     this.marketRetryAt = 0;
     this.lastBroadcast = 0;
@@ -396,14 +404,31 @@ export class GameRoom {
             market = await markets.create(id, now + 60, now + 86400);
           }
           if (!market) throw new Error("Cannot create a market after the match has started");
+          if (this.rollup && !this.rollupOpen && game.record.steps === 0) {
+            this.rollupOpen = true;
+            await this.rollup.open(id, game.sim.allColours).catch(e => console.error("Rollup open failed; continuing on the base layer", id, e));
+          }
           const blockTime = await markets.connection.getBlockTime(await markets.connection.getSlot("confirmed"));
           // Leave a margin after the confirmed cluster timestamp reaches the
           // cutoff before any gameplay or outcome can be revealed.
           if (blockTime === null || blockTime < market.closesAt + 5) return;
+          if (this.rollup && !this.seeded && game.record.steps === 0) {
+            // The match is a deterministic function of its seed, so it is drawn by MagicBlock VRF
+            // only now that betting has closed: nobody could simulate the outcome while bets were open.
+            this.seeded = true;
+            const seed = await this.rollup.seed(id).catch(e => { console.error("VRF seed failed; keeping the local seed", id, e); return null; });
+            if (seed !== null && this.game === game) {
+              this.game = Match.restore(this.map, { ...game.record, seed });
+              this.persist(this);
+              for (const p of this.audience()) this.initial(p, this.game);
+            }
+          }
           this.marketReady = true;
           if (game.sim.phase === "over") {
             if (!game.sim.winner) throw new Error("Finished match has no winner");
-            if (blockTime < market.refundAt) await markets.resolve(id, game.sim.winner === "CREW");
+            // Magic Action first: commit the rollup game and settle the market in one step.
+            const viaAction = this.rollup ? await this.rollup.settle(id, game.sim.winner, game.sim.imposter ?? "").catch(e => { console.error("Magic Action settlement failed; resolving directly", id, e); return false; }) : false;
+            if (!viaAction && blockTime < market.refundAt) await markets.resolve(id, game.sim.winner === "CREW");
             this.marketDone = true;
           }
         })().catch(e => console.error("Live market processing failed", game.record.id, e)).finally(() => {
@@ -413,7 +438,12 @@ export class GameRoom {
       }
       return;
     }
+    const logged = game.sim.fullLog.length;
     for (let i = 0; i < ticks; i++) game.step();
+    // Gasless audit trail on the rollup: kills, meetings and ejections become record_game_tick events.
+    if (this.rollup) for (const e of game.sim.fullLog.slice(logged)) {
+      if (e.kind === "kill" || e.kind === "meeting" || e.kind === "eject") this.rollup.tick(game.record.id, e.kind, String((e.data as { actor?: string } | undefined)?.actor ?? ""), { tick: e.tick, text: e.text });
+    }
     const ended = game.sim.phase === "over";
     if (ended && this.markets && !this.marketDone) { this.persist(this); return; }
     if (!ended && game.record.steps - this.lastBroadcast < 3) return;
