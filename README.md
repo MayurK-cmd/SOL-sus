@@ -12,8 +12,14 @@
 Ephemeral Rollups; redeployed from `master` after every green CI run, see [docs/CI_CD.md](docs/CI_CD.md#hosting-on-azure))
 
 Ten players. One Imposter. Nobody tells you who. Pick your color, squad up online with friends or follow
-a live round in the spectator lobby. Open **Predictions** in the match sidebar to check whether the
-server has enabled a market for that round. Community markets on `/bet` are separate.
+a live round in the spectator lobby. Open **Predictions** in the match sidebar to bet on the round:
+every hosted match gets a SOL market that MagicBlock settles. Community markets on `/bet` are separate.
+
+**MagicBlock on the live site:** each hosted match runs on an Ephemeral Rollup, plays from a VRF seed
+drawn after betting closes, and is settled by a Magic Action in the same Solana transaction that commits
+the game. Quick bets use session keys. Proof from a real hosted match: market settled by the Magic Action in
+[`53xajhEW…`](https://explorer.solana.com/tx/53xajhEW47G56kBQZGXkVx6BQpcc7XdWdXf4VTSYM47MqG8nJUq9XZtXByinQKjnkEhjVkAJtq6LhRKMZ4expevi?cluster=devnet) (full trail in [docs/MAGICBLOCK.md](docs/MAGICBLOCK.md#hosted-proof-a-real-match-on-the-live-site-21-dec-2026),
+submission details in [docs/SUBMISSION.md](docs/SUBMISSION.md)).
 
 ## Ways to play
 
