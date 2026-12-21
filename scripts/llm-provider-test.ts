@@ -36,6 +36,8 @@ async function main() {
   assert.equal(llmConfig({ LLM_PROVIDER: "xai", XAI_API_KEY: "x", LLM_MODEL: "grok" }).ready, true);
   assert.equal(llmConfig({ LLM_PROVIDER: "lmstudio", LLM_MODEL: "qwen" }).ready, true);
   assert.equal(llmConfig({ LLM_PROVIDER: "openai" }).ready, false, "OpenAI needs a key");
+  assert.equal(llmConfig({ LLM_PROVIDER: "openai", LLM_BASE_URL: "https://api.openai.com/v1" }).ready, false, "OpenAI host still needs a key");
+  assert.equal(llmConfig({ LLM_PROVIDER: "openai-compatible", LLM_BASE_URL: "not a url", LLM_MODEL: "m" }).ready, false);
   assert.equal(llmConfig({ LLM_PROVIDER: "openai-compatible", LLM_BASE_URL: "http://10.0.0.5:9000/v1/", LLM_MODEL: "m" }).ready, true, "custom keyless gateway");
   { const { seen, send } = capture(chat);
     await callLlm(call, { LLM_PROVIDER: "vllm", LLM_MODEL: "qwen" }, send);

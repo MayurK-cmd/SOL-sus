@@ -63,7 +63,9 @@ export function llmConfig(env: LlmEnv = process.env): LlmConfig {
   const key = env.LLM_API_KEY || (preset.keyEnv ? env[preset.keyEnv] : undefined) || env.OPENAI_API_KEY;
   const model = env.LLM_MODEL || preset.model || "";
   // Local servers (LM Studio, vLLM, a custom base URL) may not need a key.
-  const ready = !!model && (!!key || !!preset.keyless || (custom && !/api\.openai\.com/.test(baseUrl)));
+  let host = "";
+  try { host = new URL(baseUrl).hostname; } catch { /* invalid URL: not ready without a key */ }
+  const ready = !!model && (!!key || !!preset.keyless || (custom && !!host && host !== "api.openai.com"));
   return { provider: "openai", name, model, baseUrl, ready, timeoutMs };
 }
 
