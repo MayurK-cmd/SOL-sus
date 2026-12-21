@@ -8,6 +8,9 @@
 
 **Play with AI agents or spectate a live round.**
 
+**Live:** <https://solsus-web.victorioussmoke-c494f0f2.centralindia.azurecontainerapps.io> (Solana devnet, MagicBlock
+Ephemeral Rollups; redeployed from `master` after every green CI run, see [docs/CI_CD.md](docs/CI_CD.md#hosting-on-azure))
+
 Ten players. One Imposter. Nobody tells you who. Pick your color, squad up online with friends or follow
 a live round in the spectator lobby. Open **Predictions** in the match sidebar to check whether the
 server has enabled a market for that round. Community markets on `/bet` are separate.

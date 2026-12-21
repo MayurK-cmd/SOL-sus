@@ -1,0 +1,108 @@
+name: Deploy to Azure
+
+# Builds the app image in Azure Container Registry and rolls it out to the two Azure Container
+# Apps (web on 3000, game relay on 3001) after CI passes on master, or on demand.
+# Signs in to Azure with GitHub OIDC: no Azure secret is stored in GitHub. Setup: docs/CI_CD.md.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref to deploy (default: the branch this runs on)"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-azure
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build image and roll out
+    # Only after a green CI run of a push to master, and only where Azure is configured.
+    if: >-
+      vars.AZURE_CLIENT_ID != '' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+    runs-on: ubuntu-latest
+    environment:
+      name: azure
+      url: ${{ steps.urls.outputs.web }}
+    permissions:
+      contents: read
+      id-token: write # GitHub OIDC token for azure/login
+    env:
+      RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+      ACR: ${{ vars.AZURE_ACR_NAME }}
+      WEB_APP: ${{ vars.AZURE_WEB_APP || 'solsus-web' }}
+      RELAY_APP: ${{ vars.AZURE_RELAY_APP || 'solsus-relay' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      - uses: azure/login@514eba5804f0f7e4d1ff10eb33856fe14bc5f3f2 # v2.3.2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Resolve app addresses
+        id: urls
+        run: |
+          az extension add --name containerapp --upgrade --only-show-errors
+          relay=$(az containerapp show -n "$RELAY_APP" -g "$RG" --query properties.configuration.ingress.fqdn -o tsv)
+          web=$(az containerapp show -n "$WEB_APP" -g "$RG" --query properties.configuration.ingress.fqdn -o tsv)
+          {
+            echo "relay=wss://$relay"
+            echo "web=https://$web"
+            echo "relay_https=https://$relay"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build image in ACR
+        id: image
+        env:
+          MP_URL: ${{ steps.urls.outputs.relay }}
+          RPC_URL: ${{ vars.SOLANA_RPC_URL || 'https://rpc.magicblock.app/devnet' }}
+          PROGRAM_ID: ${{ vars.SOLSUS_PROGRAM_ID }}
+        run: |
+          tag="$(git rev-parse --short=12 HEAD)"
+          az acr build -r "$ACR" -t "sol-sus:$tag" -t sol-sus:latest \
+            --build-arg "NEXT_PUBLIC_MP_URL=$MP_URL" \
+            --build-arg "NEXT_PUBLIC_SOLANA_RPC_URL=$RPC_URL" \
+            --build-arg "NEXT_PUBLIC_SOLSUS_PROGRAM_ID=$PROGRAM_ID" \
+            --only-show-errors .
+          echo "ref=$ACR.azurecr.io/sol-sus:$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Roll out
+        env:
+          IMAGE: ${{ steps.image.outputs.ref }}
+        run: |
+          az containerapp update -n "$RELAY_APP" -g "$RG" --image "$IMAGE" -o none --only-show-errors
+          az containerapp update -n "$WEB_APP" -g "$RG" --image "$IMAGE" -o none --only-show-errors
+
+      - name: Smoke test
+        env:
+          WEB: ${{ steps.urls.outputs.web }}
+          RELAY: ${{ steps.urls.outputs.relay_https }}
+          IMAGE: ${{ steps.image.outputs.ref }}
+        run: |
+          for _ in $(seq 1 30); do
+            if curl -fsS -o /dev/null "$WEB/" && curl -fsS -o /dev/null "$WEB/watch" && curl -fsS "$RELAY/" | grep -q OK; then
+              {
+                echo "### Deployed"
+                echo "| | |"; echo "|---|---|"
+                echo "| Web | $WEB |"; echo "| Game relay | $RELAY |"; echo "| Image | \`$IMAGE\` |"
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::the new revision did not answer within 5 minutes"
+          exit 1
