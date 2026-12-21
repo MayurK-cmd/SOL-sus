@@ -4,12 +4,72 @@ use anchor_lang::prelude::*;
 use anchor_lang::AccountDeserialize;
 use anchor_spl::associated_token::AssociatedToken;
 use anchor_spl::token::{self, Mint, Token, TokenAccount};
-use ephemeral_rollups_sdk::anchor::{commit, delegate, ephemeral};
-use ephemeral_rollups_sdk::ephem::commit_and_undelegate_accounts;
+use ephemeral_rollups_sdk::anchor::{action, commit, delegate, ephemeral, vrf, vrf_callback};
+use ephemeral_rollups_sdk::ephem::{CallHandler, FoldableIntentBuilder, MagicIntentBundleBuilder};
 use ephemeral_rollups_sdk::cpi::{DelegateConfig, delegate_account, DelegateAccounts};
+use ephemeral_rollups_sdk::vrf as vrf_sdk;
+use ephemeral_rollups_sdk::vrf::instructions::{create_request_randomness_ix_const, RequestRandomnessParams};
+use ephemeral_rollups_sdk::vrf::types::SerializableAccountMeta;
+use ephemeral_rollups_sdk::{ActionArgs, ShortAccountMeta};
 
 // Valid placeholder — replace with the real ID after `anchor deploy` prints it.
-declare_id!("697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB");
+declare_id!("FVktrRU44suzeB4cc2wRua9ho3Q259nxnwBdrAdu2PeK");
+
+/// Scoped MagicBlock VRF identity of this program; #[vrf_callback] requires it as signer.
+const VRF_PROGRAM_IDENTITY: Pubkey = vrf_sdk::consts::program_identity_pubkey(&crate::ID);
+/// Escrow index a post-commit Magic Action is scheduled with (ActionArgs::new default).
+pub const ACTION_ESCROW_INDEX: u8 = 255;
+/// Base-layer compute budget for the market settlement action.
+const SETTLE_ACTION_CU: u32 = 120_000;
+
+/// MagicBlock session-keys program (gpl_session) and its `SessionTokenV2` account discriminator.
+pub const SESSION_PROGRAM: Pubkey = pubkey!("KeyspM2ssCJbqUhQ4k7sveSiY4WjnYsrXkC8oDbwde5");
+const SESSION_TOKEN_V2_DISC: [u8; 8] = [178, 3, 85, 254, 13, 116, 128, 41];
+
+/// A bet or claim is signed by the bettor's wallet, or by a MagicBlock session key the wallet
+/// created for this program: a `SessionTokenV2` owned by the session program whose authority is the
+/// bettor, whose signer is `signer`, whose target is this program and which has not expired. The
+/// token is decoded here (authority, target_program, session_signer, fee_payer, valid_until), so
+/// the program does not link the session-keys crate. A session key only spends its own lamports
+/// (the top-up the wallet gave it) and payouts always go to the wallet.
+fn check_bettor(signer: &Signer, bettor: Pubkey, session: &Option<UncheckedAccount>) -> Result<()> {
+    if signer.key() == bettor {
+        return Ok(());
+    }
+    let token = session.as_ref().ok_or(SolSusError::InvalidSession)?;
+    require_keys_eq!(*token.owner, SESSION_PROGRAM, SolSusError::InvalidSession);
+    let data = token.try_borrow_data()?;
+    require!(data.len() >= 8 + 32 * 4 + 8 && data[..8] == SESSION_TOKEN_V2_DISC, SolSusError::InvalidSession);
+    let key = |i: usize| Pubkey::new_from_array(data[8 + 32 * i..8 + 32 * (i + 1)].try_into().unwrap());
+    let valid_until = i64::from_le_bytes(data[136..144].try_into().unwrap());
+    require!(
+        key(0) == bettor && key(1) == crate::ID && key(2) == signer.key(),
+        SolSusError::InvalidSession
+    );
+    require!(Clock::get()?.unix_timestamp <= valid_until, SolSusError::InvalidSession);
+    Ok(())
+}
+
+/// Read a typed account of this program from an untyped one without keeping a borrow (used for
+/// `del` accounts, which must stay untyped so Anchor does not write them after delegation).
+fn load_owned<T: AccountDeserialize>(acc: &UncheckedAccount) -> Result<T> {
+    require_keys_eq!(*acc.owner, crate::ID, ErrorCode::AccountOwnedByWrongProgram);
+    let data = acc.try_borrow_data()?;
+    let mut slice: &[u8] = &data;
+    T::try_deserialize(&mut slice)
+}
+
+/// Resolve a live market once its betting window closed and before the refund deadline.
+/// Re-applying the same outcome is a no-op so a retried settlement cannot fail or flip it.
+fn resolve_live(m: &mut LiveMarket, outcome: bool, now: i64) -> Result<()> {
+    let status = if outcome { 1 } else { 2 };
+    if m.status == status {
+        return Ok(());
+    }
+    require!(m.status == 0 && now >= m.closes_at && now < m.refund_at, SolSusError::WrongStatus);
+    m.status = status;
+    Ok(())
+}
 
 // ─────────────────────────────────────────────────────────────
 //  #[ephemeral] MUST precede #[program].
@@ -37,13 +97,17 @@ pub mod solsus_solana {
         Ok(())
     }
 
+    /// Bet on a live market. `signer` pays the stake; the position belongs to `bettor`. Without a
+    /// session token the two must be the same wallet; with one, `signer` is a session key that
+    /// `bettor` authorised (one wallet approval, then bets without a wallet popup each).
     pub fn place_live_bet(ctx: Context<PlaceLiveBet>, _match_id: [u8; 16], yes: bool, amount: u64) -> Result<()> {
+        check_bettor(&ctx.accounts.signer, ctx.accounts.bettor.key(), &ctx.accounts.session_token)?;
         let m = &mut ctx.accounts.market;
         require!(m.status == 0 && Clock::get()?.unix_timestamp < m.closes_at, SolSusError::MarketClosed);
         require!(amount > 0, SolSusError::ZeroAmount);
         m.yes_pool.checked_add(m.no_pool).and_then(|total| total.checked_add(amount)).ok_or(SolSusError::Overflow)?;
         anchor_lang::system_program::transfer(CpiContext::new(ctx.accounts.system_program.key(),
-            anchor_lang::system_program::Transfer { from: ctx.accounts.bettor.to_account_info(), to: m.to_account_info() }), amount)?;
+            anchor_lang::system_program::Transfer { from: ctx.accounts.signer.to_account_info(), to: m.to_account_info() }), amount)?;
         let position = &mut ctx.accounts.position;
         if position.bettor == Pubkey::default() { position.bettor = ctx.accounts.bettor.key(); position.bump = ctx.bumps.position; }
         if yes {
@@ -59,14 +123,12 @@ pub mod solsus_solana {
     /// Only the match authority can attest the outcome, and only after the
     /// immutable betting deadline. A stalled authority cannot strand funds.
     pub fn resolve_live_market(ctx: Context<ResolveLiveMarket>, _match_id: [u8; 16], outcome: bool) -> Result<()> {
-        let m = &mut ctx.accounts.market;
-        let now = Clock::get()?.unix_timestamp;
-        require!(m.status == 0 && now >= m.closes_at && now < m.refund_at, SolSusError::WrongStatus);
-        m.status = if outcome { 1 } else { 2 };
-        Ok(())
+        resolve_live(&mut ctx.accounts.market, outcome, Clock::get()?.unix_timestamp)
     }
 
+    /// Pays the bettor's wallet. May be signed by the wallet or by its session key.
     pub fn claim_live_bet(ctx: Context<ClaimLiveBet>, _match_id: [u8; 16]) -> Result<()> {
+        check_bettor(&ctx.accounts.signer, ctx.accounts.bettor.key(), &ctx.accounts.session_token)?;
         let m = &mut ctx.accounts.market;
         let p = &mut ctx.accounts.position;
         require!(!p.claimed, SolSusError::AlreadyClaimed);
@@ -138,6 +200,8 @@ pub mod solsus_solana {
         gs.winner = String::new();
         gs.tick_count = 0;
         gs.bump = ctx.bumps.game_state;
+        gs.seed = [0; 32];
+        gs.seed_ready = false;
         emit!(GameCreated { game_id, game_hash });
         Ok(())
     }
@@ -146,7 +210,8 @@ pub mod solsus_solana {
     /// Call this on base layer after create_game confirms.
     /// Uses the #[delegate] struct macro — ctx.accounts.delegate_game_state(...)
     pub fn delegate_game(ctx: Context<DelegateGame>, game_id: u64) -> Result<()> {
-        require!(ctx.accounts.game_state.resolver == ctx.accounts.payer.key(), SolSusError::NotResolver);
+        let gs: GameState = load_owned(&ctx.accounts.game_state)?;
+        require!(gs.resolver == ctx.accounts.payer.key(), SolSusError::NotResolver);
         let id_bytes = game_id.to_le_bytes();
         let pda_seeds: &[&[u8]] = &[b"game", &id_bytes];
         ctx.accounts.delegate_game_state(
@@ -178,8 +243,44 @@ pub mod solsus_solana {
         let gs = &mut ctx.accounts.game_state;
         require!(gs.resolver == ctx.accounts.authority.key(), SolSusError::NotResolver);
         require!(gs.status == GameStatus::Running, SolSusError::GameNotRunning);
-        gs.tick_count += 1;
+        gs.tick_count = gs.tick_count.checked_add(1).ok_or(SolSusError::Overflow)?;
         emit!(GameTickEvent { game_id, tick: gs.tick_count, event_type, agent_colour, data_json });
+        Ok(())
+    }
+
+    /// Ask MagicBlock VRF for the match seed. The whole match (Imposter, agent decisions) is a
+    /// deterministic function of this seed, so it is requested only after betting closed: nobody,
+    /// the server included, can simulate the outcome while bets are open. Resolver only; may be
+    /// sent again if a callback never arrived (the first fulfillment wins).
+    /// Send it where the game lives: the ephemeral rollup (DEFAULT_EPHEMERAL_QUEUE, fee-exempt)
+    /// while delegated, else the base layer (DEFAULT_QUEUE).
+    pub fn request_match_seed(ctx: Context<RequestMatchSeed>, _game_id: u64, caller_seed: [u8; 32]) -> Result<()> {
+        let gs = &ctx.accounts.game_state;
+        require!(gs.resolver == ctx.accounts.payer.key(), SolSusError::NotResolver);
+        require!(gs.status == GameStatus::Running, SolSusError::GameNotRunning);
+        require!(!gs.seed_ready, SolSusError::SeedAlreadyDrawn);
+        let ix = create_request_randomness_ix_const(RequestRandomnessParams {
+            payer: ctx.accounts.payer.key(),
+            oracle_queue: ctx.accounts.oracle_queue.key(),
+            callback_program_id: crate::ID,
+            callback_discriminator: instruction::CallbackMatchSeed::DISCRIMINATOR.to_vec(),
+            caller_seed,
+            accounts_metas: Some(vec![SerializableAccountMeta { pubkey: gs.key(), is_signer: false, is_writable: true }]),
+            callback_args: None,
+        }, VRF_PROGRAM_IDENTITY);
+        ctx.accounts.invoke_signed_vrf(&ctx.accounts.payer.to_account_info(), &ix)?;
+        Ok(())
+    }
+
+    /// VRF callback: store the verifiable match seed. Only the VRF program can call it
+    /// (#[vrf_callback] requires this program's scoped VRF identity as signer), and only once.
+    pub fn callback_match_seed(ctx: Context<CallbackMatchSeed>, randomness: [u8; 32]) -> Result<()> {
+        let gs = &mut ctx.accounts.game_state;
+        require!(gs.status == GameStatus::Running, SolSusError::GameNotRunning);
+        require!(!gs.seed_ready, SolSusError::SeedAlreadyDrawn);
+        gs.seed = randomness;
+        gs.seed_ready = true;
+        emit!(MatchSeedDrawn { game_id: gs.game_id, seed: randomness });
         Ok(())
     }
 
@@ -216,7 +317,8 @@ pub mod solsus_solana {
         game_id: u64,
         market_index: u8,
     ) -> Result<()> {
-        require!(ctx.accounts.market_state.creator == ctx.accounts.payer.key(), SolSusError::NotResolver);
+        let m: MarketState = load_owned(&ctx.accounts.market_state)?;
+        require!(m.creator == ctx.accounts.payer.key(), SolSusError::NotResolver);
         let id_bytes = game_id.to_le_bytes();
         let pda_seeds: &[&[u8]] = &[b"market", &id_bytes, &[market_index]];
         ctx.accounts.delegate_market_state(
@@ -314,15 +416,76 @@ pub mod solsus_solana {
             SolSusError::NotResolver
         );
         ctx.accounts.game_state.exit(&crate::ID)?;
-        let game_info = ctx.accounts.game_state.to_account_info();
-        let mut infos = vec![&game_info];
-        for a in ctx.remaining_accounts.iter() {
-            infos.push(a);
-        }
-        let payer = ctx.accounts.payer.to_account_info();
-        let magic_ctx = ctx.accounts.magic_context.to_account_info();
-        let magic_prog = ctx.accounts.magic_program.to_account_info();
-        commit_and_undelegate_accounts(&payer, infos, &magic_ctx, &magic_prog, None)?;
+        MagicIntentBundleBuilder::new(
+            ctx.accounts.payer.to_account_info(),
+            ctx.accounts.magic_context.to_account_info(),
+            ctx.accounts.magic_program.to_account_info(),
+        )
+        .commit_and_undelegate(&[ctx.accounts.game_state.to_account_info()])
+        .build_and_invoke()?;
+        Ok(())
+    }
+
+    /// ER: commit + undelegate the finished GameState and, in the same base-layer transaction,
+    /// settle its live prediction market with a MagicBlock Magic Action. The market outcome is
+    /// read from the committed rollup state by `settle_live_market_action`, so the payout follows
+    /// what the rollup recorded, with no separate resolver transaction.
+    pub fn commit_and_settle_game(ctx: Context<CommitAndSettleGame>, match_id: [u8; 16]) -> Result<()> {
+        let gs = &ctx.accounts.game_state;
+        require!(gs.status == GameStatus::Finished, SolSusError::WrongStatus);
+        require!(gs.resolver == ctx.accounts.payer.key(), SolSusError::NotResolver);
+        require!(gs.game_hash[..16] == match_id, SolSusError::MatchMismatch);
+        let market = Pubkey::find_program_address(
+            &[b"live_market", ctx.accounts.payer.key().as_ref(), match_id.as_ref()],
+            &crate::ID,
+        ).0;
+        require_keys_eq!(ctx.accounts.market.key(), market, SolSusError::MatchMismatch);
+        ctx.accounts.game_state.exit(&crate::ID)?;
+        let data = anchor_lang::InstructionData::data(&crate::instruction::SettleLiveMarketAction { match_id });
+        let action = CallHandler {
+            destination_program: crate::ID,
+            accounts: vec![
+                ShortAccountMeta { pubkey: market.to_bytes().into(), is_writable: true },
+                ShortAccountMeta { pubkey: ctx.accounts.game_state.key().to_bytes().into(), is_writable: false },
+            ],
+            args: ActionArgs::new(data),
+            escrow_authority: ctx.accounts.payer.to_account_info(),
+            compute_units: SETTLE_ACTION_CU,
+        };
+        MagicIntentBundleBuilder::new(
+            ctx.accounts.payer.to_account_info(),
+            ctx.accounts.magic_context.to_account_info(),
+            ctx.accounts.magic_program.to_account_info(),
+        )
+        .commit_and_undelegate(&[ctx.accounts.game_state.to_account_info()])
+        .add_post_commit_actions([action])
+        .build_and_invoke()?;
+        Ok(())
+    }
+
+    /// Base layer, Magic Action only: resolve the live market from the GameState the rollup just
+    /// committed. The delegation program signs `escrow` for the identity that scheduled the action,
+    /// and the market PDA is derived from that identity, so only the market authority's own
+    /// commit can settle it. Idempotent, and bounded by the market's betting/refund windows.
+    pub fn settle_live_market_action(ctx: Context<SettleLiveMarketAction>, match_id: [u8; 16]) -> Result<()> {
+        let info = ctx.accounts.game_state.to_account_info();
+        require!(
+            *info.owner == crate::ID || *info.owner == ephemeral_rollups_sdk::id(),
+            SolSusError::MatchMismatch
+        );
+        let gs = {
+            let data = info.try_borrow_data()?;
+            let mut slice: &[u8] = &data;
+            GameState::try_deserialize(&mut slice)?
+        };
+        let expected = Pubkey::find_program_address(&[b"game", gs.game_id.to_le_bytes().as_ref()], &crate::ID).0;
+        require_keys_eq!(info.key(), expected, SolSusError::MatchMismatch);
+        require!(gs.game_hash[..16] == match_id, SolSusError::MatchMismatch);
+        require_keys_eq!(gs.resolver, ctx.accounts.escrow_auth.key(), SolSusError::Unauthorized);
+        require!(gs.status == GameStatus::Finished, SolSusError::WrongStatus);
+        let outcome = gs.winner == "CREW";
+        resolve_live(&mut ctx.accounts.market, outcome, Clock::get()?.unix_timestamp)?;
+        emit!(LiveMarketSettled { match_id, game_id: gs.game_id, crew_won: outcome });
         Ok(())
     }
 
@@ -857,11 +1020,14 @@ pub struct GameState {
     pub winner: String,
     pub tick_count: u64,
     pub bump: u8,
+    /// MagicBlock VRF randomness the match is played from (valid once seed_ready).
+    pub seed: [u8; 32],
+    pub seed_ready: bool,
 }
 impl GameState {
     // discriminator(8) + game_id(8) + game_hash(32) + status(1) + resolver(32)
-    // + vec(4 + 10*(4+32)) + imposter(4+32) + winner(4+32) + tick(8) + bump(1)
-    pub const LEN: usize = 8 + 8 + 32 + 1 + 32 + (4 + 10 * 36) + 36 + 36 + 8 + 1;
+    // + vec(4 + 10*(4+32)) + imposter(4+32) + winner(4+32) + tick(8) + bump(1) + seed(32) + ready(1)
+    pub const LEN: usize = 8 + 8 + 32 + 1 + 32 + (4 + 10 * 36) + 36 + 36 + 8 + 1 + 32 + 1;
 }
 
 #[account]
@@ -983,10 +1149,15 @@ pub struct PlaceLiveBet<'info> {
     pub market: Account<'info, LiveMarket>,
     /// CHECK: checked against market authority and PDA seeds.
     pub authority: UncheckedAccount<'info>,
-    #[account(init_if_needed, payer = bettor, space = BetRecord::LEN,
+    #[account(init_if_needed, payer = signer, space = BetRecord::LEN,
         seeds = [b"live_position", market.key().as_ref(), bettor.key().as_ref()], bump)]
     pub position: Account<'info, BetRecord>,
-    #[account(mut)] pub bettor: Signer<'info>,
+    /// CHECK: wallet the position belongs to; equals `signer` or authorised it via session_token.
+    pub bettor: UncheckedAccount<'info>,
+    #[account(mut)] pub signer: Signer<'info>,
+    /// MagicBlock session token when a session key signs (pass the program ID for None).
+    /// CHECK: owner, discriminator and fields are checked in `check_bettor`.
+    pub session_token: Option<UncheckedAccount<'info>>,
     pub system_program: Program<'info, System>,
 }
 
@@ -1007,7 +1178,12 @@ pub struct ClaimLiveBet<'info> {
     pub authority: UncheckedAccount<'info>,
     #[account(mut, seeds = [b"live_position", market.key().as_ref(), bettor.key().as_ref()], bump = position.bump, has_one = bettor)]
     pub position: Account<'info, BetRecord>,
-    #[account(mut)] pub bettor: Signer<'info>,
+    /// CHECK: receives the payout; checked against the position and the signer/session below.
+    #[account(mut)] pub bettor: UncheckedAccount<'info>,
+    pub signer: Signer<'info>,
+    /// MagicBlock session token when a session key signs (pass the program ID for None).
+    /// CHECK: owner, discriminator and fields are checked in `check_bettor`.
+    pub session_token: Option<UncheckedAccount<'info>>,
 }
 
 #[derive(Accounts)]
@@ -1053,8 +1229,9 @@ pub struct CreateGame<'info> {
 #[derive(Accounts)]
 #[instruction(game_id: u64)]
 pub struct DelegateGame<'info> {
+    /// CHECK: GameState PDA (seeds above); read with load_owned before delegating.
     #[account(mut, del, seeds = [b"game", game_id.to_le_bytes().as_ref()], bump)]
-    pub game_state: Account<'info, GameState>,
+    pub game_state: UncheckedAccount<'info>,
     #[account(mut)]
     pub payer: Signer<'info>,
 }
@@ -1075,6 +1252,72 @@ pub struct RecordGameTick<'info> {
     pub authority: Signer<'info>,
 }
 
+#[vrf]
+#[derive(Accounts)]
+#[instruction(game_id: u64)]
+pub struct RequestMatchSeed<'info> {
+    #[account(mut)]
+    pub payer: Signer<'info>,
+    #[account(seeds = [b"game", game_id.to_le_bytes().as_ref()], bump = game_state.bump)]
+    pub game_state: Account<'info, GameState>,
+    /// CHECK: MagicBlock VRF oracle queue (base layer or the delegated ephemeral queue)
+    #[account(
+        mut,
+        constraint = oracle_queue.key() == vrf_sdk::consts::DEFAULT_QUEUE
+            || oracle_queue.key() == vrf_sdk::consts::DEFAULT_EPHEMERAL_QUEUE
+            || oracle_queue.key() == vrf_sdk::consts::DEFAULT_TEST_QUEUE
+            || oracle_queue.key() == vrf_sdk::consts::DEFAULT_EPHEMERAL_TEST_QUEUE
+            @ SolSusError::WrongOracleQueue
+    )]
+    pub oracle_queue: UncheckedAccount<'info>,
+}
+
+#[vrf_callback]
+#[derive(Accounts)]
+pub struct CallbackMatchSeed<'info> {
+    #[account(mut)]
+    pub game_state: Account<'info, GameState>,
+}
+
+#[commit]
+#[derive(Accounts)]
+pub struct CommitAndSettleGame<'info> {
+    #[account(mut)]
+    pub payer: Signer<'info>,
+    #[account(mut)]
+    pub game_state: Account<'info, GameState>,
+    /// CHECK: the live market PDA (checked in the handler); written by the base-layer action.
+    pub market: UncheckedAccount<'info>,
+    /// CHECK: destination program of the scheduled action.
+    #[account(address = crate::ID)]
+    pub program_id: UncheckedAccount<'info>,
+}
+
+#[action]
+#[derive(Accounts)]
+#[instruction(match_id: [u8; 16])]
+pub struct SettleLiveMarketAction<'info> {
+    // Seeds use escrow_auth, so only the market authority's scheduled action can settle it.
+    #[account(mut, seeds = [b"live_market", escrow_auth.key().as_ref(), match_id.as_ref()], bump = market.bump)]
+    pub market: Account<'info, LiveMarket>,
+    /// CHECK: committed GameState; owner, PDA, discriminator and fields are checked in the handler.
+    pub game_state: UncheckedAccount<'info>,
+    /// CHECK: program that scheduled the action (the delegation program passes it before the
+    /// escrow pair); only this program's own commits may settle its markets.
+    #[account(address = crate::ID @ SolSusError::Unauthorized)]
+    pub source_program: UncheckedAccount<'info>,
+    /// CHECK: identity the action was scheduled with.
+    pub escrow_auth: UncheckedAccount<'info>,
+    /// CHECK: only the delegation program can sign for this PDA, which proves the call came from a
+    /// real post-commit action scheduled by `escrow_auth`.
+    #[account(
+        signer @ SolSusError::Unauthorized,
+        address = ephemeral_rollups_sdk::pda::ephemeral_balance_pda_from_payer(&escrow_auth.key(), ACTION_ESCROW_INDEX)
+            @ SolSusError::Unauthorized
+    )]
+    pub escrow: UncheckedAccount<'info>,
+}
+
 #[derive(Accounts)]
 #[instruction(game_id: u64, market_index: u8)]
 pub struct CreateMarket<'info> {
@@ -1093,8 +1336,9 @@ pub struct CreateMarket<'info> {
 #[derive(Accounts)]
 #[instruction(game_id: u64, market_index: u8)]
 pub struct DelegateMarket<'info> {
+    /// CHECK: MarketState PDA (seeds above); read with load_owned before delegating.
     #[account(mut, del, seeds = [b"market", game_id.to_le_bytes().as_ref(), &[market_index]], bump)]
-    pub market_state: Account<'info, MarketState>,
+    pub market_state: UncheckedAccount<'info>,
     #[account(mut)]
     pub payer: Signer<'info>,
 }
@@ -1484,6 +1728,8 @@ pub enum GameStatus {
 #[event] pub struct TokenRewardCreated { pub game_id: u64, pub mint: Pubkey, pub amount: u64, pub percentage: u8 }
 #[event] pub struct PrizeRewardClaimed { pub game_id: u64, pub user: Pubkey, pub mint: Pubkey, pub amount_lamports: u64 }
 #[event] pub struct PlatformFeeClaimed { pub game_id: u64, pub amount_lamports: u64 }
+#[event] pub struct MatchSeedDrawn     { pub game_id: u64, pub seed: [u8; 32] }
+#[event] pub struct LiveMarketSettled  { pub match_id: [u8; 16], pub game_id: u64, pub crew_won: bool }
 
 // ─────────────────────────────────────────────────────────────
 //  ERRORS
@@ -1512,4 +1758,9 @@ pub enum SolSusError {
     #[msg("Arithmetic overflow")]           Overflow,
     #[msg("Invalid market deadline")]       InvalidDeadline,
     #[msg("Market is closed")]             MarketClosed,
+    #[msg("Invalid or expired session key")] InvalidSession,
+    #[msg("Not a MagicBlock VRF oracle queue")] WrongOracleQueue,
+    #[msg("Match seed already drawn")]     SeedAlreadyDrawn,
+    #[msg("Game does not belong to this match")] MatchMismatch,
+    #[msg("Unauthorized caller")]          Unauthorized,
 }

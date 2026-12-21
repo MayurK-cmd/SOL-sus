@@ -1,8 +1,10 @@
 // Server-side Solana writer: the web game's counterpart of the original Python integration.
 // Sequence (identical to SolanaGameIntegration):
-//   start : register_agent* -> create_game -> create_market* -> delegate_game/market -> start_game
+//   start : register_agent* -> create_game -> start_game -> delegate_game
 //   tick  : record_game_tick (ER)
-//   end   : finish_game (ER) -> commit_and_undelegate_game (ER) -> wait base layer -> resolve_market_base*
+//   end   : finish_game (ER) -> commit_and_undelegate_game (ER) -> wait base layer
+// Legacy per-game markets are closed in the program (bets go to live markets, settled by the relay
+// with a MagicBlock Magic Action — see server/rollup-match.ts), so none are created here.
 //
 // DEVNET ONLY and OFF by default: it spends the SOL of the keypair in SOLANA_KEYPAIR / SOLANA_KEYPAIR_PATH,
 // so it only runs when CHAIN_WRITER=1 (and requires CHAIN_API_KEY if set). Not exercised against a live
@@ -15,7 +17,7 @@ import {
   TransactionInstruction,
 } from "@solana/web3.js";
 
-const PROGRAM_ID = new PublicKey(process.env.NEXT_PUBLIC_SOLSUS_PROGRAM_ID ?? "697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB");
+const PROGRAM_ID = new PublicKey(process.env.NEXT_PUBLIC_SOLSUS_PROGRAM_ID ?? "FVktrRU44suzeB4cc2wRua9ho3Q259nxnwBdrAdu2PeK");
 const BASE_RPC = process.env.SOLANA_RPC_URL ?? process.env.NEXT_PUBLIC_SOLANA_RPC_URL ?? "https://rpc.magicblock.app/devnet";
 const ROUTER = process.env.MAGICBLOCK_ROUTER_URL ?? "https://devnet-router.magicblock.app/";
 const DLP = new PublicKey("DELeGGvXpWV2fqJUhqcF5ZSYMS4JTLjteaAMARRSaeSh");
@@ -144,19 +146,6 @@ export async function startOnChain(colours: string[], gameHashHex: string) {
   log.push(`game ${id} created`);
 
   const markets: Record<string, number> = {};
-  let idx = 0;
-  const mk = async (key: string, q: string) => {
-    idx++;
-    markets[key] = idx;
-    await send(conn, ix([meta(marketPda(id, idx), false, true), meta(k.publicKey, true, true), meta(SystemProgram.programId, false, false)],
-      Buffer.concat([disc("create_market"), u64(id), u8(idx), str(q)])));
-  };
-  await mk("CREW_WINS", "Will the Crew win?");
-  for (const c of colours) {
-    await mk(`${c}_IS_IMPOSTER`, `Is ${c} the Imposter?`);
-    await mk(`${c}_SURVIVES`, `Will ${c} survive?`);
-  }
-  log.push(`${idx} markets created`);
 
   // start_game runs on the base layer before delegation: once delegated, the base-layer
   // GameState is owned by the delegation program and the program rejects it.
@@ -241,13 +230,9 @@ export async function endOnChain(gameId: number, winner: "CREW" | "IMPOSTER", im
   const g = games.get(gameId);
   if (!g) throw new Error("unknown game");
   const k = keypair();
+  void alive;
   const outcomes = new Map<number, boolean>();
-  outcomes.set(g.markets.CREW_WINS, winner === "CREW");
-  for (const c of g.colours) {
-    outcomes.set(g.markets[`${c}_IS_IMPOSTER`], c === imposter);
-    outcomes.set(g.markets[`${c}_SURVIVES`], alive.includes(c));
-  }
-  const indices = [...outcomes.keys()].sort((a, b) => a - b);
+  const indices: number[] = [];
 
   await send(g.er, ix([meta(gamePda(gameId), false, true), meta(k.publicKey, true, false)],
     Buffer.concat([disc("finish_game"), u64(gameId), str(imposter), str(winner), vec(indices.map((i) => bool(outcomes.get(i)!)))])));

@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { Connection, PublicKey } from "@solana/web3.js";
 
 export const PROGRAM_ID = new PublicKey(
-  process.env.NEXT_PUBLIC_SOLSUS_PROGRAM_ID ?? "697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB",
+  process.env.NEXT_PUBLIC_SOLSUS_PROGRAM_ID ?? "FVktrRU44suzeB4cc2wRua9ho3Q259nxnwBdrAdu2PeK",
 );
 export const SOLANA_RPC_URL =
   process.env.SOLANA_RPC_URL ?? process.env.NEXT_PUBLIC_SOLANA_RPC_URL ?? "https://rpc.magicblock.app/devnet";

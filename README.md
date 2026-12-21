@@ -131,19 +131,28 @@ browser and in headless tests). **Solana is the record, money and settlement lay
 `contracts`), and **MagicBlock Ephemeral Rollups are the live execution layer** for match and market
 state while a recorded game is running.
 
-Recorded-match lifecycle (server writer in `src/server/chain.ts`, enabled with `CHAIN_WRITER=1`):
+### MagicBlock in SolSus
 
-1. On the base layer: `register_agent`, `create_game`, `create_market` (auto markets: crew-wins plus per-colour
- imposter/survive questions), then `start_game`.
-2. `delegate_game` moves `GameState` onto a MagicBlock ephemeral rollup (program uses `#[ephemeral]`/`#[delegate]`;
- the writer asks the Magic Router's `getDelegationStatus` which rollup holds it).
-3. On the rollup: `record_game_tick` logs the events that matter (kills, meetings, votes, ejections) in well under a
- second each, at no fee, and `finish_game` closes the match.
-4. `commit_and_undelegate_game` settles `GameState` back to Solana; `resolve_market_base` then resolves the markets,
- which stay on the base layer (one commit holding the game and all nine markets is over MagicBlock's commit-intent
- size limit).
-5. `claim_reward` pays winners of earlier markets pro rata: `your bet x total pool / winning pool`. Live spectator
- matches use the **Predictions** markets in the match sidebar instead.
+| Feature | Where | What it does |
+| --- | --- | --- |
+| **Ephemeral Rollups + Magic Router** | `delegate_game`, `server/rollup-match.ts` | Every live-market match gets a `GameState` that is delegated to a MagicBlock rollup; the relay finds it with the Magic Router's `getDelegationStatus`. Kills, meetings and ejections are recorded there as gasless `record_game_tick` events. |
+| **VRF** | `request_match_seed` / `callback_match_seed` | The match is a deterministic function of one seed (Imposter, every agent decision). It is drawn by MagicBlock VRF **on the rollup** (fee-exempt ephemeral queue) only after betting closes, so nobody — the server included — can simulate the outcome while bets are open, and anyone can replay the match from the on-chain seed. `#[vrf_callback]` rejects spoofed randomness and a second draw. |
+| **Magic Actions** | `commit_and_settle_game` → `settle_live_market_action` | When the match ends the relay sends one rollup transaction that commits + undelegates the game **and** schedules a post-commit action. In the same base-layer transaction the action reads the committed `GameState` and resolves the live market, so payouts follow exactly what the rollup recorded. The handler accepts only the delegation program's escrow signature for the market authority and only this program as the source; direct calls fail. If an action is dropped the relay falls back to `resolve_live_market`. |
+| **Session keys** | `place_live_bet` / `claim_live_bet` + `useSessionKey` | **Quick bets**: one wallet approval creates a `gpl_session` V2 key for this program (one hour, 0.05 SOL stake budget). Bets and claims are then signed by that key with no wallet popup. The key can only spend its own top-up and every payout goes to the wallet; **End session** sweeps the rest back and revokes it. |
+
+Live-market match lifecycle (relay `server/rooms.ts` with `LIVE_MARKETS=1`):
+
+1. Base layer: `create_live_market` (60-second betting window), then `create_game` + `start_game` + `delegate_game` in one transaction.
+2. Bets land on the base layer from wallets or session keys while the window is open.
+3. Window closes → `request_match_seed` on the rollup → VRF callback stores the seed → the relay restarts the
+   (not yet begun) match from that seed and play begins. Events stream to the rollup as ticks.
+4. Match over → `finish_game` then `commit_and_settle_game` on the rollup → the Magic Action resolves the market on Solana.
+5. Winners claim (`claim_live_bet`) from their wallet or session key; the match sidebar shows the rollup, the VRF seed,
+   the tick count and the settlement transaction under **Powered by MagicBlock**.
+
+Recorded solo matches (`src/server/chain.ts`, `CHAIN_WRITER=1`) use the same rollup lifecycle without a market:
+`create_game` → `start_game` → `delegate_game` → ticks → `finish_game` → `commit_and_undelegate_game`.
+Full walkthrough, account layouts and devnet transaction proofs: [docs/MAGICBLOCK.md](docs/MAGICBLOCK.md).
 
 After a solo or spectator match, **Download replay** saves the event log with sampled positions, tasks, votes,
 sabotage, repairs and the reason the match ended. The UI shows the replay's SHA-256 hash. Tick the solo toolbar checkbox
@@ -204,6 +213,7 @@ Copy `.env.example` to `.env.local` to configure the optional pieces:
 | Online rooms and Spectate | `NEXT_PUBLIC_MP_URL` (same host on port 3001, using `wss` on HTTPS). Set `MP_HOST`, `PORT`, `MP_STATE_DIR` and `MP_WEB_URL` on the game server process as needed. |
 | Solana                    | `NEXT_PUBLIC_SOLANA_RPC_URL`, `NEXT_PUBLIC_SOLSUS_PROGRAM_ID`                                                                                                     |
 | Record matches on chain   | `CHAIN_WRITER=1`, `SOLANA_KEYPAIR_PATH`, `CHAIN_API_KEY`, `MAGICBLOCK_ROUTER_URL`                                                                                 |
+| Live markets + MagicBlock | `LIVE_MARKETS=1`, `SOLANA_KEYPAIR_PATH`, `SOLANA_RPC_URL` on the game server; `MAGICBLOCK_ROLLUP=0` keeps markets on the base layer only (no rollup, VRF or Magic Action) |
 | Agent tokens              | Solana program above (`NEXT_PUBLIC_SOLSUS_PROGRAM_ID`, `SOLANA_RPC_URL`); optional `TRADING_API_KEY` for the game-state push endpoint                             |
 
 
@@ -217,7 +227,7 @@ anchor build
 anchor deploy   # deploys to the cluster in Anchor.toml (MagicBlock devnet RPC)
 ```
 
-Currently deployed program id: `697ryVYkNu6b3ka8mgVdRy7aGrqPFVWQeaLef5M9eSPB` (kept in sync across
+Currently deployed program id: `FVktrRU44suzeB4cc2wRua9ho3Q259nxnwBdrAdu2PeK` (kept in sync across
 `declare_id!` in `lib.rs`, `Anchor.toml`, and the `NEXT_PUBLIC_SOLSUS_PROGRAM_ID` default). `anchor build`
 syncs ids between the keypair in `target/deploy/` (gitignored — never commit it) and `Anchor.toml`/`lib.rs`;
 rebuild once after a sync. The program crate enables Anchor's `idl-build` feature so `anchor build` also emits
@@ -231,6 +241,7 @@ npm run test:mechanics # match, AI, minigame and replay regressions
 npm run test:online  # local WebSocket room, spectators, disconnect and restart
 npm run typecheck    # tsc --noEmit
 npm run test:e2e     # end-to-end on-chain test against the deployed program
+npm run test:magicblock # devnet: session keys, rollup delegation, VRF seed, Magic Action settlement
 ```
 
 `npm run test:e2e` funds a fresh keypair from a funded devnet wallet (the devnet RPC faucet is closed) — point
@@ -253,4 +264,5 @@ create/update/bet/delete against the deployed program.
 | `public/assets`             | Game sprites, maps, sounds and font served at `/assets/`                                 |
 | `src/assets`                | README artwork and unused original media kept outside the web root                      |
 | `src/data/agent_personalities` | Agent personality traits, voices and dialogue                                         |
-| `scripts`                   | Map and LLM mode generation, headless match tests, on-chain e2e test                     |
+| `scripts`                   | Map and LLM mode generation, headless match tests, on-chain e2e tests                    |
+| `src/chain/magicblock.ts`, `server/rollup-match.ts` | MagicBlock instruction builders and the relay's rollup / VRF / Magic Action lifecycle |

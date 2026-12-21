@@ -14,7 +14,16 @@ LIVE_MARKETS=1
 SOLANA_RPC_URL=https://api.devnet.solana.com
 SOLANA_KEYPAIR_PATH=/secure/path/match-authority.json
 NEXT_PUBLIC_SOLSUS_PROGRAM_ID=<deployed-program-id>
+# MAGICBLOCK_ROLLUP=0   # optional: skip the rollup game, VRF seed and Magic Action settlement
 ```
+
+With live markets on, the relay also runs each match through MagicBlock (see
+[MAGICBLOCK.md](MAGICBLOCK.md)): the match `GameState` is delegated to an Ephemeral
+Rollup, the match seed comes from MagicBlock VRF after betting closes, and the market
+is settled on commit by a Magic Action that reads the committed game. Each MagicBlock
+step falls back to the base-layer path (local seed, `resolve_live_market`) when it
+fails, so an outage delays nothing beyond its timeout (about 45 s for VRF, 90 s for
+the action).
 
 Build the web app with the same `NEXT_PUBLIC_SOLSUS_PROGRAM_ID` and a
 `NEXT_PUBLIC_SOLANA_RPC_URL` pointing at the same cluster. The authority pays to

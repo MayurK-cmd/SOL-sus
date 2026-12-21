@@ -21,8 +21,9 @@ default = []
 # anchor-lang 1.x: SDK 0.16.2 requires "1.0" (>=1.0.0, <2.0.0).
 # Use latest 1.x so anchor-derive-accounts 1.2.2 (already cached) aligns.
 anchor-lang = { version = "1", features = ["init-if-needed"] }
-# ephemeral-rollups-sdk: 0.16.2 — the version pinned in every working engine example.
+# ephemeral-rollups-sdk 0.18.x: MagicIntentBundleBuilder (commits + Magic Actions) and VRF.
+# Not 0.20.x: its #[vrf] macro does not compile against anchor-lang 1.2 (see the MagicBlock skill).
 # feature "anchor" targets Anchor 1.x (not "anchor-compat" which is for 0.28–0.30.x).
-ephemeral-rollups-sdk = { version = "=0.16.2", features = ["anchor"] }
+ephemeral-rollups-sdk = { version = "=0.18.2", features = ["anchor", "vrf"] }
 # SPL token support for the agent-token port (mint/ATA/vault transfers).
 anchor-spl = { version = "1", features = ["token", "associated_token"] }
