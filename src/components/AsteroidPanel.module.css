@@ -1,0 +1,85 @@
+.field {
+  position: relative;
+  height: 224px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: linear-gradient(#08162544, #00051166),
+    #040c1c url("/assets/Images/Tasks/Clear Asteroids/space3.png") center / cover;
+}
+.field > button[aria-keyshortcuts] {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  padding: 0;
+  background: #1b1e3080;
+  border: 2px dashed #ffda71;
+  touch-action: manipulation;
+  cursor: crosshair;
+}
+.field > button[aria-keyshortcuts]:is(:focus-visible, :enabled:hover) {
+  background: #40f0ba33;
+  border: 2px solid #40f0ba;
+  box-shadow: 0 0 12px #40f0baab;
+}
+.field > button[aria-keyshortcuts]:disabled { visibility: hidden; }
+.rock {
+  position: absolute;
+  inset: 4px;
+  background: center / contain no-repeat;
+}
+.number {
+  position: absolute;
+  right: -4px;
+  bottom: -2px;
+  color: #0a1424;
+  background: #ffda71;
+  border: 1px solid #0a1424;
+  border-radius: 50%;
+  font: 700 15px/20px "Segoe UI", sans-serif;
+  width: 22px;
+}
+.ship {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 38px;
+  height: 56px;
+  background: url("/assets/Images/Tasks/Clear Asteroids/starship.png") center / contain no-repeat;
+  filter: drop-shadow(0 3px 6px #86deff88);
+}
+.score {
+  position: absolute;
+  bottom: 10px;
+  right: 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 650;
+  color: #86deff;
+  background: #040c1cdd;
+}
+.beam {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  stroke: #fff;
+  stroke-width: 3px;
+  fill: #ffda7177;
+  filter: drop-shadow(0 0 4px #86deff);
+  pointer-events: none;
+  animation: flash .24s ease-out forwards;
+}
+@keyframes flash { to { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .rock { animation: drift 2.5s ease-in-out infinite alternate; }
+  .field > button:nth-child(even) .rock { animation-delay: -2s; }
+  .field > button:nth-child(3n) .rock { animation-duration: 3.5s; }
+  @keyframes drift {
+    from { transform: translateY(-3px) rotate(-12deg); }
+    to { transform: translateY(3px) rotate(14deg); }
+  }
+}

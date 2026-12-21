@@ -3,7 +3,6 @@
 import { readFileSync } from "node:fs";
 import { SimpleAgent } from "../src/engine/agents";
 import { Sim } from "../src/engine/sim";
-import { TASKS } from "../src/engine/tasks";
 const map = JSON.parse(readFileSync(new URL("../public/data/map.json", import.meta.url), "utf8"));
 const fail = (m: string) => { console.error("FAIL:", m); process.exit(1); };
 
@@ -18,10 +17,11 @@ for (let i = 0; i < 60; i++) s.step();
 if (s.ent("Blue").x <= bx) fail("Blue did not move");
 if (Math.abs(s.ent("Red").x - rx) > 1) fail("Red moved without input");
 
-// tasks: two human crew -> need 2 * NO_OF_MISSIONS
-for (const task of TASKS) s.taskCompleted(task.id, "Red");
+// Without strategic bots, each human must finish their own five assignments.
+if (s.taskGoal !== 10) fail("wrong target for two human crew");
+for (const id of s.assignedTasks("Red")) s.taskCompleted(id, "Red");
 if (s.phase === "over") fail("won after only one player's worth of tasks");
-for (const task of TASKS) s.taskCompleted(task.id, "Blue");
+for (const id of s.assignedTasks("Blue")) s.taskCompleted(id, "Blue");
 if (s.phase !== "over" || s.winner !== "CREW") fail("crew should win after all tasks");
 
 // meeting: both humans vote independently

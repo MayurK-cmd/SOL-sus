@@ -13,7 +13,7 @@
     "mp-server": "node server/mp-server.mjs",
     "test": "tsx scripts/headless-test.ts && tsx scripts/abilities-test.ts && tsx scripts/multi-test.ts && tsx scripts/strategic-test.ts",
     "test:e2e": "tsx scripts/e2e-test.ts",
-    "test:mechanics": "tsx scripts/mechanics-test.ts",
+    "test:mechanics": "tsx scripts/mechanics-test.ts && tsx scripts/task-paths-test.ts",
     "test:online": "tsx scripts/online-test.ts",
     "test:live-market": "tsx scripts/live-market-test.ts && tsx scripts/live-market-server-test.ts"
   },

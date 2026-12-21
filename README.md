@@ -35,12 +35,12 @@ Choose **Unready** to cancel it. If someone joins, leaves or reconnects, everyon
 | Key                      | Action                                                                                                                            |
 | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
 | `W A S D` / arrows       | Move                                                                                                                              |
-| `SPACE`                  | Interact: start a task, use a panel, press the emergency button, enter or leave a vent (task minigames are mouse-driven)          |
+| `SPACE`                  | Start a nearby task, use a panel, press the emergency button, enter or leave a vent |
 | `ENTER`                  | Kill (Imposter)                                                                                                                   |
 | `ALT`                    | Hop to the next vent while inside one (Imposter)                                                                                  |
 | `CTRL`                   | Sabotage lights as the Imposter or fix them at the breaker |
 | `SHIFT`                  | Sabotage the reactor as the Imposter or fix it at the reactor panel |
-| `TAB`                    | Mini map in Play, cycle the camera in Spectate                                                                                    |
+| `TAB`                    | Open the numbered task map in Play or Online, cycle the camera in Spectate |
 | `1`-`9`, `0`             | Jump to one of the ten agents in Spectate                                                                                         |
 | Click or tap             | Use a task panel or cast your vote in a meeting                                                                                   |
 | `P` / `ESC`              | Pause solo play or freeze your spectator view. Resume to jump to live. Escape closes open panels.                                 |
@@ -49,12 +49,37 @@ Choose **Unready** to cancel it. If someone joins, leaves or reconnects, everyon
 
 Touchscreens have movement and action buttons below the canvas. Online matches keep running even when the host switches tabs.
 
+## Crew tasks
+
+Each human crewmate gets five distinct tasks per round from the same 15 minigames. Open **My tasks** or press
+**Tab** to find the numbered markers. Walk into a yellow ring and press **Space** or tap the task name that
+appears. Follow the instructions in the panel. You can click, tap, or use Tab and Enter. Press **Esc** or
+use the close button to try again later. Completion closes the panel and adds a checkmark to your list.
+
+The fixed set includes steering, garbage, Wi-Fi, wiring, power diversion, engine alignment, fueling,
+asteroids, breakers, samples, the air filter, shields, radio tuning, cargo sorting and the reactor start
+sequence. Fueling starts with a can in Storage. Its marker moves to Lower Engine after pickup.
+These tasks work without an AI key or generated artwork.
+
+The round continues during a task. Meetings and deaths interrupt the open panel. Online play restores
+your assignments, collected fuel and completed tasks when you reconnect.
+
+## Ghosts
+
+If you're killed or voted out, use WASD, the arrow keys or the touch controls to fly through walls.
+Your camera and map follow your ghost. Only other eliminated players can see ghosts. A kill leaves
+a reportable body where you fell, while an ejection leaves no body.
+
+As a crew ghost you can finish your remaining tasks, including fuel delivery. Open a task again if
+you died while working on it. You can watch meetings but can't vote, report, call meetings, use vents
+or security monitors, or repair sabotages. Voice chat separates ghosts from living players until the
+round ends. A new round starts everyone alive.
+
 ## The match
 
-- **Crew** finish their tasks. The ship has eight task minigames: stabilize navigation, empty garbage, reboot Wi-Fi,
-fix wiring, divert power, align the engine, fuel the engine (gas can pickup included) and clear asteroids.
-- **The Imposter** kills crew in range, uses vents to move unseen, and sabotages the ship. Lights-out shrinks everyone's
-vision until someone flips the breaker. The reactor meltdown starts a 20 second clock that ends the match unless
+- **Crew** work toward a shared task goal. Each completed assignment counts once for that crewmate.
+- **The Imposter** kills crew in range, uses vents to move unseen, and sabotages the ship. Lights-out limits
+living players' vision until someone flips the breaker. The reactor meltdown starts a 20 second clock that ends the match unless
 the crew reach the reactor panel in time. Sabotage and kill cooldowns apply.
 - **Meetings** start when a body is reported or someone hits the emergency button: an alert, a dialogue phase where
 agents accuse and defend, then a vote. The most-voted player is ejected.

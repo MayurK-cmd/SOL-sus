@@ -12,7 +12,7 @@ function press(code: string, down: boolean) {
   window.dispatchEvent(new KeyboardEvent(down ? "keydown" : "keyup", { code, cancelable: true }));
 }
 
-/** Map separate fingers to the same actions as the keyboard, including held fire. */
+/** Map separate fingers to the same actions as the keyboard. */
 export default function TouchControls({ mode, actions = [] }: {
   mode: "online" | "play" | "watch";
   actions?: readonly PlayerAction[];
@@ -74,7 +74,7 @@ export default function TouchControls({ mode, actions = [] }: {
     <div className="touch-controls">
       <div className="touch-pad">{directions.map(button)}</div>
       <div className="touch-actions">
-        {button(["Space", "Use / fire"])}
+        {button(["Space", "Use"])}
         {button(["Tab", "Map"])}
         {actions.map(action => button([action.code, action.label]))}
         {button(["Escape", mode === "play" ? "Close / pause" : "Close"])}

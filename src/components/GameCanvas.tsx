@@ -1,16 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { Assets, Audio_, loadAssets } from "~/engine/assets";
 import { Colour, DT, HEIGHT, WIDTH } from "~/engine/constants";
 import { HitRegion, observeCanvas, overlayPoint, render } from "~/engine/render";
 import { Sim, SimEvent } from "~/engine/sim";
 import { playerEvent, shouldPlayKillSound } from "~/engine/public-events";
 import { playerActions, type PlayerAction } from "~/engine/player-actions";
-import {
-  ADMIN_MAP, GAS_CAN_POS, GAS_CAN_RADIUS, SECURITY_MONITOR, TASKS, TaskUI,
-} from "~/engine/tasks";
+import { TaskUI } from "~/engine/tasks";
+import { TaskBoard, TaskPrompt } from "./TaskBoard";
 import TouchControls from "./TouchControls";
 import { SoloCrew, type SoloRound } from "./CrewRoster";
 import Lobby, { GameLoading } from "./Lobby";
@@ -23,7 +22,6 @@ import { useAgentBrain } from "~/engine/llm";
 import { ChainRecorder } from "~/chain/recorder";
 
 export type GameMode = "watch" | "play";
-const near = (e: { x: number; y: number }, p: [number, number], r: number) => Math.hypot(e.x - p[0], e.y - p[1]) <= r;
 function debugMatch(sim: Sim | null, tasks: TaskUI | null, matchId?: string) {
   if (process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_GAME_TEST === "1") {
     (window as unknown as { __game: unknown }).__game = sim ? { sim, tasks, matchId } : null;
@@ -61,6 +59,7 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
   const audio = useRef<Audio_ | null>(null);
   const sim = useRef<Sim | null>(null);
   const tasks = useRef<TaskUI | null>(null);
+  const [, refreshTasks] = useReducer(n => n + 1, 0);
   const hits = useRef<HitRegion[]>([]);
   const camIdx = useRef(0);
   const keys = useRef(new Set<string>());
@@ -127,10 +126,14 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
       recorder.current = new ChainRecorder(setChainStatus);
       recorder.current.start(s.allColours);
     } else setChainStatus("");
-    tasks.current = new TaskUI({
+    const tk = tasks.current = new TaskUI(s.assignedTasks(human), {
       sfx: (n) => au?.play(n),
-      stop: (n) => au?.stop(n),
-      complete: (id) => s.taskCompleted(id),
+      changed: refreshTasks,
+      submit: (id) => {
+        if (id === "gas" || s.taskCompleted(id)) {
+          tk.confirm(id, [...s.completedTasks(human)], id === "gas" || (id !== "fuel" && tk.hasGasCan));
+        } else tk.restore([...s.completedTasks(human)], tk.hasGasCan);
+      },
     });
     debugMatch(s, tasks.current);
     showMap.current = false;
@@ -235,9 +238,7 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
     const au = audio.current;
     const human = s.human;
     if (!human || s.phase !== "playing" || t.open) return;
-    const me = s.ent(human);
-    if (!me.alive) return;
-    const imp = s.isActiveImposter(human);
+    if (showMap.current || paused.current) return;
 
     const prompt = s.humanPrompt();
     if (prompt.kind === "vent") {
@@ -248,16 +249,7 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
       if (s.pressEmergencyButton(human) === "cooldown") au?.play("kill_cooldown");
       return;
     }
-    if (near(me, SECURITY_MONITOR.pos, SECURITY_MONITOR.radius)) return t.openOverlay("security");
-    if (near(me, ADMIN_MAP.pos, ADMIN_MAP.radius)) return t.openOverlay("admin");
-    if (imp) return;
-    if (!t.hasGasCan && !t.done.has("fuel") && near(me, GAS_CAN_POS, GAS_CAN_RADIUS)) {
-      t.hasGasCan = true;
-      au?.play("pick_gas");
-      return;
-    }
-    const def = TASKS.find((d) => !t.done.has(d.id) && near(me, d.pos, d.radius));
-    if (def) t.openTask(def.id);
+    t.use(s);
   }, []);
 
   // ---- game loop -----------------------------------------------------------
@@ -296,12 +288,12 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
       while (acc >= DT) {
         if (local && !paused.current && tk) {
           s.step();
-          tk.step(assets.current!);
           if (llmOn.current) brain.tick(s);
           if (human && s.phase === "playing" && (s.ent(human).vx || s.ent(human).vy) && ++stepSound % 14 === 0) audio.current?.play("step");
         }
         acc -= DT;
       }
+      tk?.update(s, showMap.current, paused.current);
       if (s.phase !== lastPhase) {
         lastPhase = s.phase;
         setPhase(s.phase);
@@ -330,6 +322,7 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
     raf = requestAnimationFrame(frame);
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (tasks.current?.open && !tasks.current.monitor) return;
       if (e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(e.target.tagName))) return;
       if (["Space", "Enter", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab", "AltLeft", "AltRight"].includes(e.code)) e.preventDefault();
       const s = sim.current;
@@ -340,7 +333,6 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
         return;
       }
       keys.current.add(e.code);
-      tk?.keyDown(e.code);
 
       if (s.phase === "over") {
         if (local && e.code === "Space") returnToLobby();
@@ -348,6 +340,7 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
       }
       if (e.code === "Escape" || e.code === "KeyP") {
         if (tk?.open) return tk.close();
+        if (showMap.current) { showMap.current = false; return; }
         paused.current = !paused.current;
         setIsPaused(paused.current);
         if (!local && paused.current) {
@@ -383,12 +376,14 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
 
       // ---- play mode ----
       const human = s.human;
-      if (!tk || !human || s.phase !== "playing" || !s.ent(human).alive) return;
-      if (e.code === "Tab" && !tk.open) {
+      if (!tk || !human || s.phase !== "playing" || !s.playerPosition(human)) return;
+      if (tk.open) return;
+      if (e.code === "Tab") {
         showMap.current = !showMap.current;
         audio.current?.play("pause");
       }
-      if (e.code === "Space" && !tk.open) interact();
+      if (e.code === "Space") interact();
+      if (!s.ent(human).alive) return;
       if (e.code === "ControlLeft" || e.code === "ControlRight") {
         if (s.toggleLights(human) === "denied") audio.current?.play("kill_cooldown");
       }
@@ -401,10 +396,8 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
     };
     const onKeyUp = (e: KeyboardEvent) => {
       keys.current.delete(e.code);
-      tasks.current?.keyUp(e.code);
     };
     const onBlur = () => {
-      keys.current.forEach(code => tasks.current?.keyUp(code));
       keys.current.clear();
     };
     window.addEventListener("keydown", onKeyDown);
@@ -422,14 +415,15 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, started, mode, round, newMatch, returnToLobby, interact, local, room, matchId]);
 
+  const toggleMap = () => { showMap.current = !showMap.current; };
+
   const onCanvasClick = (ev: React.MouseEvent<HTMLCanvasElement>) => {
     const s = sim.current;
-    if (paused.current || !s?.human || !s.ent(s.human).alive) return;
+    if (paused.current || !s?.human) return;
+    if (tasks.current?.monitor) return tasks.current.close();
+    if (showMap.current) return toggleMap();
+    if (!s.ent(s.human).alive) return;
     const { x, y } = overlayPoint(ev.currentTarget, ev.clientX, ev.clientY);
-    if (tasks.current?.open && assets.current) {
-      tasks.current.click(x, y, assets.current);
-      return;
-    }
     const h = hits.current.find((q) => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h);
     if (h) {
       s.humanVote(h.target);
@@ -482,6 +476,7 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
     <div className="gamewrap match-layout">
       <div className="canvasbox">
         <canvas ref={canvasRef} width={WIDTH} height={HEIGHT} onClick={onCanvasClick} />
+        {tasks.current && <TaskPrompt tasks={tasks.current} useStation={interact} toggleMap={toggleMap} />}
         {!ready && !error && (
           <div className="overlay">
             <h2>Loading assets…</h2>
@@ -510,6 +505,7 @@ export default function GameCanvas({ mode, room, match }: { mode: GameMode; room
       </div>
 
       {showGame && !atResults && <TouchControls mode={mode} actions={actions} />}
+      {tasks.current && <TaskBoard tasks={tasks.current} toggleMap={toggleMap} />}
       <div className="toolbar">
         <Link href="/">← Home</Link>
         {!local && <Link href="/watch">Spectator lobby</Link>}

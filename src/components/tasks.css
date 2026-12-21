@@ -1,0 +1,151 @@
+.task-list {
+  margin: 10px 8px 16px;
+  padding: 0 12px 10px;
+  border: 1px solid #aacaff38;
+  border-radius: 14px;
+  color: #f4f7ff;
+  background: #0c1629eb;
+  font-size: 14px;
+}
+.task-list button, .task-map-close, .station-use, .station-header button {
+  font: inherit; border: 0; color: inherit; cursor: pointer; touch-action: manipulation;
+}
+.task-list button {
+  background: transparent; width: 100%; display: flex; align-items: center;
+  justify-content: space-between; min-height: 42px; gap: 12px;
+}
+.task-list button span { color: #86deff; font-weight: 600; }
+.task-list kbd, .station-use kbd {
+  border: 1px solid currentColor; border-radius: 5px; padding: 1px 5px;
+  font: 600 12px "Segoe UI", sans-serif;
+}
+.task-list ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(138px, 1fr)); gap: 4px; }
+.task-list li {
+  display: flex; align-items: center; gap: 8px; padding-block: 2px;
+  border-radius: 6px; font-weight: 600; line-height: 1.2;
+}
+.task-list li b {
+  display: grid; place-items: center; flex: none; border-radius: 50%; background: #ffda5c;
+  color: #211822; width: 22px; height: 22px; font-size: 13px;
+}
+.task-list li small { display: block; font-size: 12px; color: #b3c5df; font-weight: 400; }
+.task-list li[data-near="true"] { color: #ffda5c; background: #ffda5c1a; }
+.task-list li[data-done="true"] { color: #69e9be; }
+.task-list li[data-done="true"] b { background: #69e9be; }
+.task-list .ghost-tip { margin-top: 10px; color: #a8f6ff; line-height: 1.4; }
+@media (min-width: 960px) and (min-height: 540px) and (min-aspect-ratio: 1/1) {
+  .match-layout .task-list {
+    grid-area: 1 / 1; z-index: 1; place-self: start; margin: min(11.5vw, 23vh) 0 0 10px;
+    width: 236px; box-shadow: 0 6px 30px #0004;
+  }
+  .task-list ol { grid-template-columns: 1fr; }
+  .task-list[data-map="true"] { display: none; }
+  .task-list .ghost-tip { display: none; }
+}
+.station-use, .station-notice, .task-map-close {
+  position: absolute; z-index: 2; inset: auto 50% 5% auto; transform: translateX(50%);
+  max-width: 92%; width: max-content; text-align: center;
+  padding: 12px 18px; border-radius: 12px; font-size: 16px; font-weight: 700;
+  background: #ffda5c; color: #1a2030; box-shadow: 0 4px 16px #0006;
+}
+.station-use:hover { background: #ffeb9f; }
+.station-use kbd { margin-right: 8px; vertical-align: 1px; }
+.station-notice { background: #10352f; color: #68f6ca; pointer-events: none; }
+.task-map-close {
+  inset: 10px 10px auto auto; transform: none; color: white; background: #18223e;
+  border: 1px solid #ffffff50;
+}
+@media (any-pointer: coarse) {
+  .station-use kbd, .task-list kbd { display: none; }
+  .station-use, .station-notice, .task-map-close { font-size: 14px; }
+  .task-map-close { inset: 3px 3px auto auto; width: 44px; height: 44px; padding: 0; font-size: 24px; }
+  .task-map-close span { display: none; }
+}
+.station-dialog {
+  margin: auto; width: min(504px, 96vw); max-width: none; max-height: 95dvh;
+  background: #111d33; color: #f4f7ff; padding: 0; border-radius: 20px;
+  border: 1px solid #657995; box-shadow: 0 20px 90px #0009; overscroll-behavior: contain;
+}
+.station-dialog::backdrop { background: #030812b8; }
+.station-header {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 16px 20px; background: #1a2b47; border-bottom: 1px solid #35486a;
+}
+.station-header small { color: #86deff; text-transform: uppercase; font: 700 12px "Segoe UI", sans-serif; letter-spacing: 2px; }
+.station-header h2 { margin: 3px 0 0; font: 700 clamp(20px, 5vw, 24px) var(--font-grotesk), sans-serif; outline: none; }
+.station-header button {
+  width: 44px; height: 44px; flex: none; font-size: 28px; line-height: 1; border: 1px solid #587191;
+  border-radius: 12px; background: #2b4264;
+}
+.task-body { padding: 18px clamp(14px, 4vw, 22px) 22px; }
+.task-body > p { line-height: 1.4; margin: 0 0 16px; color: #d3def1; text-align: center; }
+.task-body > p[role="status"] { margin: 14px 0 0; color: #86deff; font-size: 15px; }
+.task-body :where(button) {
+  background: #263c5e; color: white; font: 650 16px "Segoe UI", sans-serif; padding: 8px 4px;
+  min-height: 46px; border-radius: 10px; border: 1px solid #526a8c; cursor: pointer;
+  touch-action: manipulation; user-select: none;
+}
+.task-body :where(button:disabled) { opacity: .55; cursor: default; }
+.task-body :where(button:enabled:hover), .station-header button:hover { background-color: #345581; }
+.task-body :where(button:enabled:active) { transform: translateY(2px); }
+.station-dialog button:focus-visible { outline: 3px solid #ffda71; outline-offset: 2px; }
+.task-row { display: flex; gap: 10px; }
+.task-row > * { flex: 1; }
+.task-wide { width: 100%; }
+
+.steering-grid {
+  display: grid; width: min(220px, 100%); grid-template-columns: repeat(3, 1fr);
+  gap: 3px; margin: auto; background: #0a192c; padding: 8px; border-radius: 16px;
+}
+.steering-grid button { aspect-ratio: 1; font-size: 27px; background: #133348; color: #86deff; border-color: #316382; }
+.steering-grid button:enabled { background: #40f0ba; color: #092536; font-weight: bold; box-shadow: 0 0 15px #40f0ba5c; }
+.wire-panel { display: grid; grid-template-columns: 62px 1fr 62px; }
+.wire-panel svg { height: 216px; width: 100%; }
+.wire-panel button { display: block; width: 100%; margin: 4px 0 8px; border: 2px solid; }
+.wire-panel button:last-child { margin-bottom: 0; }
+[data-wire="A"] { color: #ff8496; }
+[data-wire="B"] { color: #87ddff; }
+[data-wire="C"] { color: #ffda71; }
+[data-wire="D"] { color: #d4a0ff; }
+.wire-panel button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px currentColor, 0 0 15px currentColor; }
+.engine-scope {
+  position: relative; height: 160px; max-width: 350px; margin: 0 auto 16px; overflow: hidden; border-radius: 12px;
+  background: repeating-linear-gradient(#45607840 0 1px, transparent 1px 16px),
+    repeating-linear-gradient(90deg, #45607840 0 1px, transparent 1px 16px), #061323;
+}
+.engine-scope::before, .engine-scope i { content: ""; position: absolute; top: 50%; left: 12%; width: 76%; }
+.engine-scope::before { border-top: 3px dashed #40f0ba; }
+.engine-scope i { height: 4px; border-radius: 4px; background: #86deff; transform-origin: left center; box-shadow: 0 0 8px #86deff; }
+.power-grid > div { display: grid; gap: 6px; text-align: center; }
+.power-grid i { height: 22px; border-radius: 4px; background: #293c56; }
+.power-grid i[data-on="true"] { background: #ffda71; }
+.power-grid div[data-core="true"] i[data-on="true"] { background: #40f0ba; }
+.power-grid span { align-self: center; color: #40f0ba; font-weight: bold; }
+.power-grid button { font-size: 22px; }
+.router {
+  position: relative; max-width: 280px; margin: 70px auto 22px; display: flex; align-items: center;
+  gap: 12px; padding: 18px; background: #243e60; border: 3px solid #4b6780; border-radius: 12px;
+}
+.router::before, .router::after { position: absolute; bottom: 100%; content: ""; width: 8px; height: 50px; background: #6686a3; border-radius: 8px 8px 0 0; }
+.router::after { right: 18px; }
+.router strong { margin-right: auto; }
+.router span { width: 14px; height: 14px; border-radius: 50%; background: #081222; }
+.router span[data-on="true"] { color: #40f0ba; background: currentColor; box-shadow: 0 0 9px currentColor; }
+.trash-chute {
+  max-width: 280px; height: 146px; padding: 12px; display: flex; align-items: end; gap: 10px; margin: 0 auto 18px;
+  border-radius: 8px; border: 6px solid #506481; background: repeating-linear-gradient(45deg, #141e33 0 9px, #1b2941 9px 18px);
+  border-bottom: 7px dashed #ffda71;
+}
+.trash-chute i { flex: 1; max-width: 74px; height: 74px; border-radius: 44% 48% 18% 18%; background: #677d96; box-shadow: inset -12px -9px #435776; }
+.trash-chute i::before { content: ""; display: block; width: 18px; height: 15px; margin: -10px auto; background: #677d96; border-bottom: 4px solid #ffda71; }
+.engine-tank {
+  position: relative; height: 164px; width: 140px; margin: 0 auto 18px; overflow: hidden;
+  background: #091527; border: 6px solid #4d6681; border-radius: 22px;
+}
+.engine-tank div { position: absolute; bottom: 0; width: 100%; background: #ffce52; transition: height .15s; }
+.engine-tank strong { position: absolute; inset: 0; display: grid; place-items: center; font-size: 28px; text-shadow: 0 1px 5px #111; }
+@media (max-height: 460px) {
+  .station-header, .task-body { padding-block: 8px; }
+  .station-header small { display: none; }
+  .task-body > p { margin-bottom: 8px; }
+}

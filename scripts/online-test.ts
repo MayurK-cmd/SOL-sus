@@ -1,23 +1,195 @@
 // A real loopback WebSocket server and independently connected player and watcher sockets.
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import WebSocket from "ws";
 import { startServer } from "../server/multiplayer";
 import { Match } from "../server/match";
-import { GameRoom, Peer, PUBLIC_MATCH } from "../server/rooms";
+import { GameRoom, Peer, PUBLIC_MATCH, type SavedRoom } from "../server/rooms";
 import { SimpleAgent } from "../src/engine/agents";
-import { COLOURS, FPS, MAX_GAME_TICKS, PRE_GAME_TRADING_TICKS } from "../src/engine/constants";
+import {
+  AUTO_MEETING_INTERVAL, COLOURS, FPS, MAX_GAME_TICKS, MEETING_ALERT_TICKS, MEETING_DIALOGUE_TICKS,
+  PRE_GAME_TRADING_TICKS, type Colour,
+} from "../src/engine/constants";
 import type { CrewView } from "../src/engine/crew-lobby";
 import { playerEvent } from "../src/engine/public-events";
 import type { LobbyPlayer, RoomMsg } from "../src/net/room";
-import type { Snapshot } from "../src/engine/sim";
+import type { MapData, ReplayFrame, Snapshot } from "../src/engine/sim";
+import { GAS_CAN_POS, TASKS, taskDef } from "../src/engine/tasks";
+import { taskPath } from "./task-paths-test";
+
+/** Build a replayable two-ghost checkpoint with normal human inputs on the real ship. */
+function ghostCheckpoint(map: MapData): SavedRoom {
+  const seats = COLOURS.map((colour, i) => ({ id: i + 1, name: colour, colour, token: colour, expires: 0 }));
+  const game = Match.create(map, seats.map(p => p.id), false, Object.fromEntries(seats.map(p => [p.id, p.colour])), 1);
+  const { sim } = game;
+  const step = (ticks: number) => { for (let i = 0; i < ticks; i++) game.step(); };
+  assert.equal(sim.imposter, "Orange");
+  const killer = sim.ent("Orange");
+  for (const victim of ["Red", "Purple"] as const) {
+    const e = sim.ent(victim);
+    for (const { key, ticks } of taskPath([killer.x, killer.y], [e.x, e.y])) {
+      const direction = { w: "up", a: "left", s: "down", d: "right" }[key];
+      for (let left = ticks; left > 0; left -= FPS) {
+        game.input("Orange", { [direction]: true });
+        step(Math.min(FPS, left));
+      }
+    }
+    game.release("Orange");
+    step(sim.killCooldown);
+    game.input("Orange", { kill: true });
+    step(1);
+    game.release("Orange");
+    assert(!e.alive && sim.ghosts.has(victim));
+  }
+  const bodies = sim.deadBodies.map(b => ({ ...b }));
+  const fly = ([x, y]: [number, number]) => {
+    // Travel straight through the cafeteria wall and the engine bulkheads.
+    for (let i = 0; i < 180; i++) {
+      const g = sim.ghosts.get("Red")!;
+      const dx = x - g.x, dy = y - g.y;
+      if (Math.abs(dx) < 35 && Math.abs(dy) < 35) return game.release("Red");
+      game.input("Red", Math.abs(dx) >= 35 ? { right: dx > 0, left: dx < 0 } : { down: dy > 0, up: dy < 0 });
+      step(4);
+    }
+    assert.fail("ghost could not reach " + [x, y]);
+  };
+  assert(!game.send("Red", { k: "act", a: "gas" }), "ghost cannot pick up fuel remotely");
+  fly(GAS_CAN_POS);
+  assert(game.send("Red", { k: "act", a: "gas" }));
+  assert(!game.send("Red", { k: "task", id: "fuel" }), "ghost must reach the engine");
+  fly(taskDef("fuel").pos);
+  assert(game.send("Red", { k: "task", id: "fuel" }));
+  assert(!game.send("Red", { k: "task", id: "fuel" }));
+  assert.equal(sim.tasksDone, 1);
+  assert.deepEqual(sim.deadBodies, bodies, "the body stays reportable where the victim died");
+  fly(taskDef("wires").pos);
+  for (const a of ["emergency", "lights", "reactor", "vent", "tp"] as const) {
+    assert(!game.send("Red", { k: "act", a }), "ghosts cannot use " + a);
+  }
+  return { code: "TEST", host: 1, nextId: 11, seats, maxPlayers: 10, game: game.save(), savedAt: Date.now() };
+}
+
+function checkGhostMeeting(map: MapData, checkpoint: SavedRoom) {
+  const room = new GameRoom(checkpoint.code, 10, map, () => {}, () => {});
+  room.restore(structuredClone(checkpoint));
+  const connect = (colour?: Colour) => {
+    const messages: RoomMsg[] = [];
+    const peer = new Peer({ readyState: 1, bufferedAmount: 0,
+      send(raw: string) { messages.push(JSON.parse(raw)); } } as WebSocket);
+    if (colour) room.resume(peer, colour);
+    else room.watch(peer, false);
+    return { peer, messages };
+  };
+  const red = connect("Red"), purple = connect("Purple"), white = connect("White"), orange = connect("Orange");
+  const spectator = connect();
+  const signal = (from: typeof red, to: typeof red) => {
+    const before = to.messages.length;
+    room.message(from.peer, { t: "to", kind: "voice", to: to.peer.seat!.id, hello: true });
+    return to.messages[before]?.from === from.peer.seat!.id;
+  };
+  assert(signal(red, purple) && signal(white, orange), "voice works within each group");
+  assert(!signal(red, white) && !signal(orange, purple), "live and dead voice groups are separate");
+  room.advance(AUTO_MEETING_INTERVAL + MEETING_ALERT_TICKS + MEETING_DIALOGUE_TICKS - checkpoint.game!.steps);
+  const ballot = { t: "to-host", k: "vote", target: "Orange", matchId: checkpoint.game!.id };
+  room.message(red.peer, ballot);
+  room.message(white.peer, ballot);
+  room.advance(3);
+  const meeting: Snapshot = white.messages.findLast(m => m.kind === "snap")!.s;
+  assert.deepEqual(meeting.votes, [["White", "Orange"]], "ghosts cannot vote");
+  assert(!signal(red, white), "a meeting still keeps ghost voice private");
+  room.advance(MAX_GAME_TICKS);
+  const final: Snapshot = white.messages.findLast(m => m.kind === "snap")!.s;
+  assert.equal(final.phase, "over");
+  assert.equal(final.ghosts, undefined);
+  assert.equal(spectator.messages.findLast(m => m.kind === "snap")!.s.ghosts, undefined);
+  const track: ReplayFrame[] = spectator.messages.findLast(m => m.kind === "track")!.track;
+  const body = final.ents.find(e => e[0] === "Red")!;
+  assert(track.every(frame => frame.positions.every(([c, x, y]) => c !== "Red" || (x === body[1] && y === body[2]))),
+    "stationary Red's replay cannot trace the ghost to its tasks");
+  assert(signal(red, white) && signal(orange, purple), "voice groups reunite after the round");
+}
+
+/** Drive a seeded round using the actual room protocol and game clock. */
+function checkTaskProgress(map: MapData) {
+  // Seed 1 deals fuel to Red. Seeds 2 and 4 cover an Imposter and a crew
+  // member without fuel, even when they stand directly on the pickup.
+  const round = (seed: number) => Match.create(map, [1], false, { 1: "Red" }, seed);
+  for (const seed of [2, 4]) {
+    const game = round(seed);
+    const e = game.sim.ent("Red");
+    assert.equal(game.sim.role("Red"), seed === 2 ? "IMPOSTER" : "CREW");
+    assert(!game.sim.assignedTasks("Red").includes("fuel"));
+    [e.x, e.y] = GAS_CAN_POS;
+    assert(!game.send("Red", { k: "act", a: "gas" }));
+    const other = TASKS.find(t => t.id !== "fuel" && !game.sim.assignedTasks("Red").includes(t.id))!;
+    [e.x, e.y] = other.pos;
+    assert(!game.send("Red", { k: "task", id: other.id }));
+    assert.equal(game.sim.tasksDone, 0);
+  }
+  const emptyTank = round(1);
+  const e = emptyTank.sim.ent("Red");
+  [e.x, e.y] = taskDef("fuel").pos;
+  assert(!emptyTank.send("Red", { k: "task", id: "fuel" }), "fuel cannot be delivered without the can");
+
+  const packets: RoomMsg[] = [];
+  const peer = new Peer({ readyState: 1, bufferedAmount: 0,
+    send(raw: string) { packets.push(JSON.parse(raw)); } } as WebSocket);
+  const seat = { id: 1, name: "Crew", token: "test", colour: "Red" as const, expires: 0 };
+  const createRoom = () => new GameRoom("TASK", 1, map, () => {}, () => {});
+  let room = createRoom();
+  room.restore({ code: "TASK", maxPlayers: 1, seats: [seat], host: 1, nextId: 2, game: round(1).save(), savedAt: Date.now() });
+  room.resume(peer, seat.token);
+  const start = () => packets.findLast(m => m.kind === "start")!;
+  const { assigned, matchId } = start();
+  assert(assigned.includes("fuel"));
+  const send = (command: object) => room.message(peer, { t: "to-host", matchId, ...command });
+  const walk = (target: [number, number]) => {
+    const snapshot: Snapshot = packets.findLast(m => m.kind === "snap")!.s;
+    const [, x, y] = snapshot.ents.find(row => row[0] === "Red")!;
+    const movement = { w: "up", a: "left", s: "down", d: "right" };
+    for (const { key, ticks } of taskPath([x, y], target)) {
+      for (let left = ticks; left > 0; left -= FPS) {
+        send({ k: "in", i: { [movement[key]]: true } });
+        room.advance(Math.min(FPS, left));
+      }
+    }
+    send({ k: "in", i: {} });
+  };
+  const restart = () => {
+    room.disconnect(peer);
+    const saved = JSON.parse(JSON.stringify(room.save()));
+    room = createRoom();
+    room.restore(saved);
+    room.resume(peer, seat.token);
+    assert.deepEqual(start().assigned, assigned);
+  };
+  const expected = (id: "gas" | "fuel", accepted: boolean, done: string[], hasGasCan: boolean) => {
+    send(id === "gas" ? { k: "act", a: "gas" } : { k: "task", id });
+    assert.deepEqual(packets.at(-1), { t: accepted ? "task-accepted" : "task-rejected", matchId, id, done, hasGasCan });
+  };
+  expected("gas", false, [], false);
+  walk(GAS_CAN_POS);
+  expected("gas", true, [], true);
+  expected("gas", false, [], true);
+  expected("fuel", false, [], true);
+  restart();
+  assert.equal(start().hasGasCan, true);
+  walk(taskDef("fuel").pos);
+  expected("fuel", true, ["fuel"], false);
+  expected("fuel", false, ["fuel"], false);
+  restart();
+  assert.equal(start().hasGasCan, false);
+  assert.deepEqual(start().done, ["fuel"]);
+  assert.equal(packets.findLast(m => m.kind === "snap")!.s.tasksDone, 1);
+}
 
 async function main() {
   const map = JSON.parse(readFileSync("public/data/map.json", "utf8"));
+  checkTaskProgress(map);
   // Run through the end without waiting for a full round on the wall clock.
   const channel = new GameRoom(PUBLIC_MATCH, 0, map, () => {}, () => {});
   channel.restore({
@@ -141,7 +313,10 @@ async function main() {
   assert.deepEqual(playerEvent({tick: 1, kind: "kill", text: "Red killed Blue!", data: {killer:"Red", victim:"Blue"}}, "Green")?.data, {victim:"Blue"});
   assert.equal(playerEvent({tick: 2, kind: "sabotage", text: "Lights sabotaged!", data: {agent:"Red"}}, "Blue")?.data?.agent, undefined);
 
+  const checkpoint = ghostCheckpoint(map);
+  checkGhostMeeting(map, checkpoint);
   const storage = mkdtempSync(join(tmpdir(), "solsus-room-test-"));
+  writeFileSync(join(storage, checkpoint.code + ".json"), JSON.stringify(checkpoint));
   process.env.LIVE_MARKETS = "0";
   process.env.MP_STATE_DIR = storage;
   process.env.MP_HOST = "127.0.0.1";
@@ -190,6 +365,7 @@ async function main() {
     const start = await client.take("bcast", "start");
     assert.equal(start.matchId, matchId);
     assert.equal(start.room, undefined);
+    assert.equal(start.assigned, undefined);
     const snapshot: Snapshot = (await client.take("bcast", "snap")).s;
     const history = await client.take("bcast", "ev");
     assert.equal(snapshot.imposter, null);
@@ -198,8 +374,52 @@ async function main() {
     assert(!JSON.stringify(history.ev).includes("Imposter:"));
     return snapshot;
   };
+  const checkGhostViews = async () => {
+    const connect = async (token?: Colour) => {
+      const client = await open();
+      const room = checkpoint.code;
+      client.send(token ? { t: "resume", room, token } : { t: "watch", room });
+      const start = await client.take("bcast", "start");
+      const snapshot: Snapshot = (await client.take("bcast", "snap")).s;
+      return { ...client, snapshot, done: start.done };
+    };
+    const [red, purple, crew, imposter, spectator] = await Promise.all([
+      connect("Red"), connect("Purple"), connect("White"), connect("Orange"), connect(),
+    ]);
+    const others = [crew, imposter, spectator];
+    const ghost = (s: Snapshot, c: Colour) => s.ghosts?.find(row => row[0] === c);
+    assert(ghost(red.snapshot, "Purple") && ghost(purple.snapshot, "Red"));
+    assert.deepEqual(red.done, ["fuel"]);
+    const x = ghost(red.snapshot, "Red")![1];
+    for (const p of others) {
+      assert.equal(p.snapshot.ghosts, undefined, "no ghosts in initial live or spectator views");
+      const history = await p.take("bcast", "ev");
+      const task = history.ev.find((e: { kind: string }) => e.kind === "task");
+      assert(task && !/Red|fuel/i.test(JSON.stringify(task)), "ghost work cannot reveal a name or location");
+    }
+    const panel = { t: "to-host", matchId: checkpoint.game!.id, k: "task", id: "wires" };
+    red.send(panel);
+    assert.deepEqual((await red.take("task-rejected")).done, ["fuel"], "a stale living task cannot complete after death");
+    red.send({ ...panel, ghost: true });
+    assert.deepEqual((await red.take("task-accepted")).done, ["fuel", "wires"]);
+    const input = (right: boolean) => red.send({ t: "to-host", matchId: checkpoint.game!.id, k: "in", i: { right } });
+    input(true);
+    const moved: Snapshot = (await purple.take("bcast", "snap", m => (ghost(m.s, "Red")?.[1] ?? 0) > x + 20)).s;
+    input(false);
+    for (const p of others) {
+      const next: Snapshot = (await p.take("bcast", "snap", m => m.s.tick >= moved.tick)).s;
+      assert.equal(next.ghosts, undefined, "no ghost movement in public updates");
+      assert.deepEqual(next.ents.find(e => e[0] === "Red"), p.snapshot.ents.find(e => e[0] === "Red"));
+      assert.deepEqual(next.bodies, p.snapshot.bodies);
+    }
+    const resumed = await connect("Red");
+    assert(ghost(resumed.snapshot, "Red")![1] > x + 20, "resuming keeps the new ghost position");
+    assert.deepEqual(resumed.done, ["fuel", "wires"]);
+    for (const p of [purple, ...others, resumed]) p.socket.terminate();
+  };
   try {
     await once(server.http, "listening");
+    await checkGhostViews();
     const browser = await open();
     assert.deepEqual(await matches(browser), []);
     await rejectWatch(browser, {});
@@ -253,9 +473,14 @@ async function main() {
       assert.equal(start.assign[joined[0].id], "Yellow");
       assert.equal(start.assign[joined[1].id], "Blue");
       const snapshot: Snapshot = (await p.take("bcast", "snap")).s;
+      if (p === spectator) assert.equal(start.assigned, undefined);
+      else {
+        assert.equal(start.assigned.length, snapshot.imposter ? 0 : 5);
+        assert.equal(new Set(start.assigned).size, start.assigned.length);
+      }
       const history = await p.take("bcast", "ev");
       assert(!JSON.stringify(history.ev).includes("Imposter:"));
-      return { id: start.matchId, snapshot };
+      return { id: start.matchId, snapshot, assigned: start.assigned };
     }));
     assert.equal(new Set(views.map(v => v.id)).size, 1);
     assert.equal(views.filter(v => v.snapshot.imposter).length, 1);
@@ -301,6 +526,7 @@ async function main() {
       assert.equal(start.matchId, id);
       assert.equal(Object.keys(start.assign).length, 10);
       assert.equal(start.assign[joined[0].id], "Yellow");
+      assert.deepEqual(start.assigned, views[1].assigned);
       return (await rejoined.take("bcast", "snap")).s as Snapshot;
     };
     await delay(200);
@@ -344,7 +570,7 @@ async function main() {
     const snapshots = await Promise.all(watchers.map(w => watch(w, ai.matchId)));
     assert(snapshots.every(s => s.preGameTimer > 0 || s.tick > 0));
     assert.deepEqual((await matches(aiDirectory)).map(m => m.matchId), [ai.matchId]);
-    console.log("Online OK: 10 seats, colour selection, sequential AI joins, unanimous readiness, countdown cancellation, overflow, private and listed spectators, redaction, host loss, reconnect, restart, server-owned AI");
+    console.log("Online OK: 10 seats, colour selection, AI joins, readiness, countdown cancellation, overflow, spectators, redaction, host loss, reconnect, restart, server-owned AI, task assignments, fuel delivery, ghost movement, privacy and voice groups");
   } finally {
     for (const socket of clients) socket.terminate();
     server.shutdown();

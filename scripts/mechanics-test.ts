@@ -2,7 +2,7 @@
 //
 //   npx tsx scripts/mechanics-test.ts
 //
-// Every assertion here is about a rule the game is supposed to obey: sprites never end a tick
+// Every assertion here is about a rule the game is supposed to obey: living players never end a tick
 // inside geometry, kills respect range/cooldown/phase, vents hold the imposter in place, the
 // emergency button and sabotages honour their cooldowns, tasks only count for crew, and a match
 // always terminates. It runs the real Sim, not a mock.
@@ -258,14 +258,21 @@ for (let seed = 1; seed <= 20; seed++) {
 // ---- 6. tasks: crew tasks count, imposter tasks are fake -----------------------------------
 {
   const crew = new Sim(map, { seed: 6, human: "Red", preGameTicks: 0, imposter: "Green" });
-  crew.taskCompleted("stabilize");
+  const assigned = crew.assignedTasks("Red");
+  ok(TASKS.length === 15 && new Set(assigned).size === 5 && assigned.length === 5, "five distinct assignments from the fixed catalog");
+  ok(crew.assignedTasks("Blue").length === TASKS.length, "AI crew can help anywhere");
+  const unassigned = TASKS.find(t => !assigned.includes(t.id))!;
+  ok(!crew.taskCompleted(unassigned.id) && !crew.tasksDone, "unassigned tasks cannot count");
+  crew.taskCompleted(assigned[0]);
   ok(crew.tasksDone === 1, "crew task counts", String(crew.tasksDone));
   for (const task of TASKS) crew.taskCompleted(task.id);
-  ok(crew.tasksDone === 8 && crew.taskGoal === 27 && crew.phase === "playing", "personal completion counts once toward the team goal");
+  ok(crew.tasksDone === assigned.length && crew.taskGoal === 27 && crew.phase === "playing",
+    "personal completion counts once toward the team goal");
   for (const c of ["Purple", "Blue", "Orange"] as const) for (const task of TASKS) crew.taskCompleted(task.id, c);
   ok(crew.tasksDone === 27 && crew.phase === "over" && crew.winner === "CREW", "crew wins at the shared task target");
 
   const imp = new Sim(map, { seed: 6, human: "Red", preGameTicks: 0, imposter: "Red" });
+  ok(imp.assignedTasks("Red").length === 0, "imposter has no crew assignments");
   imp.taskCompleted("stabilize");
   ok(imp.tasksDone === 0, "imposter task does not count", String(imp.tasksDone));
   ok(imp.phase !== "over", "imposter tasks cannot win the game");
@@ -343,7 +350,59 @@ for (let seed = 1; seed <= 20; seed++) {
   for (let i = 0; i < 70; i++) s.step();
   ok(!s.ent("Green").alive && s.ent("Green").x === s.deadBodies[0]?.x, "killed actor never walks away from the report location");
   s.taskCompleted("wifi", "Green");
-  ok(s.tasksDone === 0, "dying inside a task cancels credit");
+  ok(s.tasksDone === 0, "a ghost cannot do a task from across the ship");
+}
+
+// Dead crew keep their own camera position and controls while the body stays put.
+{
+  const s = new Sim(map, { seed: 1, human: "Red", humans: [...COLOURS], imposter: "Blue", preGameTicks: 0 });
+  const player = s.ent("Red");
+  Object.assign(player, { x: 3046, y: 651 });
+  Object.assign(s.ent("Blue"), { x: 3046, y: 651 });
+  s.killCooldown = 0;
+  ok(s.tryKill("Blue", "Red"), "a kill starts ghost play");
+  const ghost = s.ghosts.get("Red")!;
+  ok(ghost.x === player.x && ghost.y === player.y, "ghost starts at its body");
+  s.input.left = s.input.up = true;
+  let crossed = false;
+  for (let i = 0; i < 560; i++) {
+    s.step();
+    crossed ||= overlapsWall(ghost.x, ghost.y);
+  }
+  ok(crossed && ghost.x === 0 && ghost.y === 0, "ghost passes through walls and stops at the map boundary");
+  ok(s.deadBodies[0].x === 3046 && player.x === 3046 && player.y === 651, "ghost movement leaves the body and replay position fixed");
+  ok(!s.snapshot().ghosts && s.snapshot(true).ghosts?.length === 1, "public snapshots leave out ghost coordinates");
+  for (const human of ["Red", "Green", null] as const) {
+    const mirror = new Sim(map, { human });
+    mirror.mirror = true;
+    mirror.applySnapshot(s.snapshot(true));
+    ok(mirror.ghosts.has("Red") === (human === "Red"), "only a dead mirror accepts ghost positions");
+    mirror.applySnapshot(s.snapshot());
+    ok(mirror.ghosts.size === 0, "no stale positions survive a public snapshot");
+  }
+  s.input.left = s.input.up = false;
+  s.input.right = s.input.frozen = true;
+  s.step();
+  ok(!ghost.moving && ghost.x === 0, "a task freezes the ghost");
+  s.input.frozen = false;
+  s.meetingCooldown = 0;
+  s.startMeeting("White");
+  s.meetingPhase = 2;
+  s.humanVote("Blue");
+  ok(!s.votes.has("Red"), "ghost cannot cast a ballot");
+  for (const voter of s.aliveColours()) s.humanVote("Green", voter);
+  for (let i = 0; i < 400 && s.phase !== "playing"; i++) s.step();
+  ok(s.phase === "playing" && s.ghosts.has("Green") && !s.ent("Green").alive, "ejection creates a second ghost");
+  ok(!s.deadBodies.length && s.ghosts.get("Red") === ghost && ghost.x === 0, "meeting clears the bodies and keeps the ghosts in place");
+  s.step();
+  ok(ghost.x > 0 && !s.humanPrompt().label && !playerActions(s).length, "ghost movement resumes without living actions");
+  const station = TASKS.find(t => s.assignedTasks("Red").includes(t.id) && t.id !== "fuel")!;
+  [ghost.x, ghost.y] = station.pos;
+  const goal = s.taskGoal;
+  ok(s.taskCompleted(station.id) && s.tasksDone === 1 && s.taskGoal === goal, "ghost earns credit toward the existing team goal");
+  ok(!s.taskCompleted(station.id) && !s.fullLog.at(-1)?.data, "ghost task counts once and gives no station or actor away");
+  const next = new Sim(map, { seed: 2, human: "Red", preGameTicks: 0 });
+  ok(next.ghosts.size === 0 && next.ent("Red").alive, "fresh round starts with no ghosts");
 }
 
 {
@@ -384,7 +443,18 @@ for (let seed = 1; seed <= 20; seed++) {
   s.ent("Purple").alive = false;
   ok(s.taskGoal === 18 && s.botTaskLimit * 8 >= 18, "survivors can finish a dead crewmate's assignment");
   for (const c of s.allColours) s.ent(c).alive = ["Red", "Green", "Blue"].includes(c);
-  ok(s.taskGoal === 16, "two surviving crew can finish at most sixteen unique tasks");
+  ok(s.taskGoal === 18 && s.botTaskLimit * 2 >= 18, "two surviving bots can cover the original team goal");
+}
+
+{
+  const s = new Sim(map, { seed: 1, imposter: "Red", preGameTicks: 0, humans: ["Red", "Green", "White"] });
+  s.taskCompleted(s.assignedTasks("White")[0], "White");
+  for (const c of s.allColours) s.ent(c).alive = ["Red", "Green", "Blue"].includes(c);
+  ok(s.taskGoal === 1 + 5 + TASKS.length && s.botTaskLimit >= TASKS.length,
+    "a dead player's work counts and the last bot can cover the tasks a human cannot do");
+  for (const id of s.assignedTasks("Green")) s.taskCompleted(id, "Green");
+  for (const id of s.assignedTasks("Blue")) s.taskCompleted(id, "Blue");
+  ok(s.winner === "CREW", "the reduced goal is reachable without repeating a task");
 }
 
 if (failures) {

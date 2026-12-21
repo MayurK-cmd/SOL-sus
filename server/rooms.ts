@@ -19,6 +19,14 @@ interface Seat {
   expires: number;
   peer?: Peer;
 }
+
+// Only peers with a dead seat may receive the additional positions. Keep
+// these snapshots separate even after the Imposter has been revealed.
+interface BroadcastFrame {
+  public?: Snapshot;
+  dead?: Snapshot;
+}
+
 export interface SavedRoom {
   code: string;
   maxPlayers: number;
@@ -211,20 +219,23 @@ export class GameRoom {
     const c = p.seat && assign[p.seat.id];
     p.cursor = 0;
     p.send({ t: "bcast", kind: "start", matchId, assign, marketAuthority: this.markets?.signer.publicKey.toBase58(), room: p.matchOnly ? undefined : this.code,
-      done: c ? [...game.sim.completedTasks(c)] : [], hasGasCan: !!c && game.gas.has(c) });
-    this.publish(p, game, game.sim.snapshot(), true);
+      assigned: c ? game.sim.assignedTasks(c) : undefined, done: c ? [...game.sim.completedTasks(c)] : [], hasGasCan: !!c && game.gas.has(c) });
+    this.publish(p, game, {}, true);
   }
 
-  private publish(p: Peer, game: Match, snapshot: Snapshot, initial = false) {
+  private publish(p: Peer, game: Match, frame: BroadcastFrame, initial = false) {
     const { sim, record } = game;
     const over = sim.phase === "over";
     const c = p.seat ? record.assign[p.seat.id] : null;
-    const privateView = !over && c !== sim.imposter && snapshot.ejected !== sim.imposter;
     const replace = !p.seat && over;
     if (over && !p.seat) p.send({ t: "bcast", kind: "track", track: sim.track });
     // Never skip the final state. A congested socket can skip intermediate
     // positions, but gets all reliable events in order.
     if (initial || over || p.socket.bufferedAmount < 256 * 1024) {
+      const snapshot = c && !sim.ent(c).alive
+        ? frame.dead ??= sim.snapshot(true)
+        : frame.public ??= sim.snapshot();
+      const privateView = !over && c !== sim.imposter && snapshot.ejected !== sim.imposter;
       const s: Snapshot = privateView ? { ...snapshot, imposter: null, killCooldown: 0, sabotageCd: 0 } : snapshot;
       if (privateView && s.hidden.length) {
         // Never relay vent destinations to a player observing the map.
@@ -244,11 +255,17 @@ export class GameRoom {
   message(p: Peer, m: Record<string, any>) {
     const seat = p.seat;
     if (!seat || seat.peer !== p) return;
+    const game = this.game;
     if (m.t === "to" && m.kind === "voice") {
-      this.seats.get(m.to)?.peer?.send({ ...m, from: seat.id });
+      const recipient = this.seats.get(m.to);
+      if (!recipient?.peer) return;
+      if (game && game.sim.phase !== "over" && game.sim.phase !== "pregame") {
+        const { sim, record } = game;
+        if (sim.ent(record.assign[seat.id]).alive !== sim.ent(record.assign[recipient.id]).alive) return;
+      }
+      recipient.peer.send({ ...m, from: seat.id });
       return;
     }
-    const game = this.game;
     if (!game) {
       if (m.t === "colour") {
         const colour = m.colour;
@@ -288,11 +305,17 @@ export class GameRoom {
     const c = game.record.assign[seat.id];
     if (m.k === "in" && m.i) game.input(c, m.i);
     if (m.k === "vote") game.send(c, { k: "vote", target: m.target ?? null });
-    if (m.k === "act" && !game.send(c, { k: "act", a: m.a }) && m.a === "gas") {
-      p.send({ t: "task-rejected", id: "gas", hasGasCan: game.gas.has(c), done: [...game.sim.completedTasks(c)] });
-    }
-    if (m.k === "task" && !game.send(c, { k: "task", id: m.id })) {
-      p.send({ t: "task-rejected", id: m.id, hasGasCan: game.gas.has(c), done: [...game.sim.completedTasks(c)] });
+    if (m.k === "act" || m.k === "task") {
+      if (m.k === "act" && m.a !== "gas") {
+        game.send(c, { k: "act", a: m.a });
+        return;
+      }
+      // A completion sent before a kill cannot finish a ghost's new attempt.
+      const sameLife = (m.ghost === true) === !game.sim.ent(c).alive;
+      const accepted = sameLife && game.send(c, m.k === "act" ? { k: "act", a: "gas" } : { k: "task", id: m.id });
+      if (accepted) this.persist(this);
+      p.send({ t: accepted ? "task-accepted" : "task-rejected", matchId: game.record.id,
+        id: m.k === "act" ? "gas" : m.id, hasGasCan: game.gas.has(c), done: [...game.sim.completedTasks(c)] });
     }
   }
 
@@ -395,8 +418,8 @@ export class GameRoom {
     if (ended && this.markets && !this.marketDone) { this.persist(this); return; }
     if (!ended && game.record.steps - this.lastBroadcast < 3) return;
     this.lastBroadcast = game.record.steps;
-    const snap = game.sim.snapshot();
-    for (const p of this.audience()) this.publish(p, game, snap);
+    const frame: BroadcastFrame = {};
+    for (const p of this.audience()) this.publish(p, game, frame);
     if (ended) {
       this.finalSent = true;
       // A public link grants access to this round only. Invite links follow the room.

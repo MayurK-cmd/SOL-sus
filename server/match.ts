@@ -106,7 +106,8 @@ export class Match {
   input(c: Colour, i: Partial<HumanInput>) {
     this.lastInput.set(c, this.record.steps);
     this.send(c, { k: "in", i: {
-      up: !!i.up, down: !!i.down, left: !!i.left, right: !!i.right, frozen: !!i.frozen, kill: !!i.kill,
+      up: !!i.up, down: !!i.down, left: !!i.left, right: !!i.right, frozen: !!i.frozen,
+      kill: !!i.kill && this.sim.ent(c).alive,
     } });
   }
 
@@ -131,7 +132,9 @@ export class Match {
       return true;
     }
     const e = s.ent(c);
-    if (!e.alive) return false;
+    // Ghosts can move and work on their assignments, but cannot interact
+    // with living players or ship systems. The body stays where it fell.
+    if (!e.alive && cmd.k !== "task" && !(cmd.k === "act" && cmd.a === "gas")) return false;
     if (cmd.k === "vote") {
       if (s.phase !== "meeting" || s.meetingPhase !== 2 || s.votes.has(c) ||
           (cmd.target !== null && !s.entities.get(cmd.target)?.alive)) return false;
@@ -139,18 +142,23 @@ export class Match {
       return true;
     }
     if (s.phase !== "playing") return false;
+    const actor = s.playerPosition(c);
+    if (!actor) return false;
     // The displayed snapshot can be a few frames behind the server.
-    const near = ([x, y]: number[], radius: number) => Math.hypot(e.x - x, e.y - y) <= radius + 30;
+    const tolerance = 30;
+    const near = ([x, y]: number[], radius: number) => Math.hypot(actor.x - x, actor.y - y) <= radius + tolerance;
     if (cmd.k === "task") {
       const def = TASKS.find(t => t.id === cmd.id);
-      if (!def || s.role(c) !== "CREW" || !near(def.pos, def.radius) || s.completedTasks(c).has(def.id)) return false;
-      if (def.id === "fuel" && !this.gas.delete(c)) return false;
-      s.taskCompleted(def.id, c);
+      if (!def || s.role(c) !== "CREW" || !near(def.pos, def.radius)) return false;
+      if (def.id === "fuel" && !this.gas.has(c)) return false;
+      if (!s.taskCompleted(def.id, c, tolerance)) return false;
+      if (def.id === "fuel") this.gas.delete(c);
       return true;
     }
     switch (cmd.a) {
       case "gas":
-        if (s.role(c) !== "CREW" || !near(GAS_CAN_POS, GAS_CAN_RADIUS) || s.completedTasks(c).has("fuel")) return false;
+        if (!s.assignedTasks(c).includes("fuel") || this.gas.has(c) || s.completedTasks(c).has("fuel")
+            || !near(GAS_CAN_POS, GAS_CAN_RADIUS)) return false;
         this.gas.add(c);
         return true;
       case "vent": return s.toggleVent(c);

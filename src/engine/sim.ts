@@ -10,8 +10,9 @@ import { Action, AgentController, Observation, Role, SimpleAgent } from "./agent
 import { Rng, choice, mulberry32, shuffle } from "./rng";
 import { matchCast } from "./personalities";
 import { AI_TASK_QUOTA, StrategicAgents } from "./strategy";
-import { LIGHTS_FIX, NO_OF_MISSIONS, REACTOR_FIX, TASKS } from "./tasks";
+import { dealTasks, LIGHTS_FIX, REACTOR_FIX, TASKS, taskDef, type TaskId } from "./tasks";
 
+const BOT_TASKS = TASKS.map(t => t.id);
 export const SABOTAGE_COOLDOWN = 900; // 15 s
 export const REACTOR_TICKS = 1200; // 20 s until meltdown
 export const MEETING_BUTTON_COOLDOWN = 900; // 15 s
@@ -38,6 +39,8 @@ export interface Entity {
   frame: { up: number; down: number; left: number; right: number };
   moving: boolean;
 }
+
+export type Ghost = Pick<Entity, "x" | "y" | "facing" | "moving">;
 
 export type Phase = "pregame" | "playing" | "meeting" | "eject" | "over";
 export type Winner = "CREW" | "IMPOSTER" | null;
@@ -95,6 +98,8 @@ export interface Snapshot {
   tick: number; phase: Phase; winner: Winner; imposter: Colour | null; colours: Colour[]; ents: SnapEnt[];
   humans: Colour[]; spoken: Colour[]; taskGoal: number;
   bodies: { x: number; y: number; colour: Colour }[];
+  /** Private to eliminated participants. Never part of the public position track. */
+  ghosts?: [Colour, number, number, Entity["facing"], boolean][];
   killCooldown: number; meetingCooldown: number; sabotageCd: number;
   meetingPhase: 0 | 1 | 2; meetingTimer: number; meetingTrigger: Colour | null;
   votes: [Colour, Colour | null][]; dialogue: { colour: Colour; text: string }[];
@@ -125,6 +130,9 @@ export class Sim {
   winner: Winner = null;
 
   deadBodies: { x: number; y: number; colour: Colour }[] = [];
+  readonly ghosts = new Map<Colour, Ghost>();
+  private ghostPatrols = new Map<Colour, number>();
+  private ghostCredits = 0;
   killCooldown = 0;
   meetingCooldown = 0;
   ticksSinceMeeting = 0;
@@ -151,7 +159,8 @@ export class Sim {
   sabotageCd = 0;
   hidden = new Set<Colour>(); // imposters currently inside a vent
   tasksDone = 0;
-  private readonly completed = new Map<Colour, Set<string>>();
+  private readonly assignments = new Map<Colour, readonly TaskId[]>();
+  private readonly completed = new Map<Colour, Set<TaskId>>();
   private mirroredTaskGoal: number | null = null;
   /** AI task participation is enabled for the strategic agent mode. */
   strategicTasks = false;
@@ -254,6 +263,11 @@ export class Sim {
 
   ent(c: Colour) {
     return this.entities.get(c)!;
+  }
+  /** Use for personal movement and tasks. Living interactions always use ent(). */
+  playerPosition(c: Colour) {
+    const e = this.ent(c);
+    return e.alive ? e : this.ghosts.get(c);
   }
   role(c: Colour): Role {
     return this.agents.get(c)!.role;
@@ -421,6 +435,49 @@ export class Sim {
 
   // ---- kill / meeting / win ----------------------------------------------
 
+  private eliminate(c: Colour) {
+    const e = this.ent(c);
+    e.alive = e.moving = false;
+    e.vx = e.vy = 0;
+    if (this.freeplay) this.ghosts.set(c, { x: e.x, y: e.y, facing: e.facing, moving: false });
+  }
+
+  /** Ghosts pass through walls, but stay on the map. Their movement never
+   * moves a reportable body or consumes the living agents' random draws. */
+  private stepGhosts() {
+    for (const [c, ghost] of this.ghosts) {
+      let dx = 0, dy = 0;
+      const human = this.isHuman(c);
+      if (human) {
+        const input = this.inputFor(c);
+        if (!input.frozen) {
+          dx = Number(input.right) - Number(input.left);
+          dy = Number(input.down) - Number(input.up);
+        }
+      } else {
+        // Eliminated bots drift between stations without doing more work.
+        const index = this.ghostPatrols.get(c) ?? this.allColours.indexOf(c);
+        const [x, y] = TASKS[index].pos;
+        dx = x - ghost.x;
+        dy = y - ghost.y;
+        if (Math.hypot(dx, dy) < 8) {
+          this.ghostPatrols.set(c, (index + 7) % TASKS.length);
+          dx = dy = 0;
+        }
+      }
+      const length = Math.hypot(dx, dy);
+      ghost.moving = false;
+      if (!length) continue;
+      const stride = PLAYER_SPEED * DT * (human ? 1.25 : 0.65) / length;
+      const x = Math.max(0, Math.min(this.map.pixelWidth - SPRITE_W, ghost.x + dx * stride));
+      const y = Math.max(0, Math.min(this.map.pixelHeight - SPRITE_H, ghost.y + dy * stride));
+      ghost.moving = x !== ghost.x || y !== ghost.y;
+      ghost.facing = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up");
+      ghost.x = x;
+      ghost.y = y;
+    }
+  }
+
   tryKill(killerC: Colour, victimC: Colour): boolean {
     const killer = this.ent(killerC);
     const victim = this.ent(victimC);
@@ -436,9 +493,7 @@ export class Sim {
         const agent = this.agents.get(witness); if (agent instanceof SimpleAgent) agent.witness(killerC, "vent");
       }
     }
-    victim.alive = false;
-    victim.vx = victim.vy = 0;
-    victim.moving = false;
+    this.eliminate(victimC);
     this.deadBodies.push({ x: victim.x, y: victim.y, colour: victimC });
     this.killCooldown = KILL_COOLDOWN;
     this.log("kill", `${killerC} killed ${victimC}!`, { killer: killerC, victim: victimC, x: victim.x, y: victim.y });
@@ -466,6 +521,7 @@ export class Sim {
       }
     }
     this.hidden.clear();
+    for (const ghost of this.ghosts.values()) ghost.moving = false;
     this.allColours.forEach((c) => {
       const e = this.ent(c);
       e.vx = e.vy = 0;
@@ -505,9 +561,7 @@ export class Sim {
       this.phase = "eject";
       this.ejectTimer = 0;
       this.ejected = ejected;
-      const e = this.ent(ejected);
-      e.alive = false;
-      e.vx = e.vy = 0;
+      this.eliminate(ejected);
       const imp = this.role(ejected) === "IMPOSTER";
       for (const [c, agent] of this.agents) if (c !== ejected && agent instanceof SimpleAgent) agent.markSituation(imp ? "afterEjectionRight" : "afterEjectionWrong");
       this.log("eject", `${ejected} was ejected! ${imp ? "They were the Imposter!" : "They were NOT the Imposter."}`, {
@@ -556,7 +610,20 @@ export class Sim {
     }
   }
 
-  completedTasks(c: Colour): ReadonlySet<string> {
+  /** Human assignments survive meetings and reconnects. A bot taking over
+   * the seat can help with any unfinished task, like the other bots. */
+  assignedTasks(c: Colour): readonly TaskId[] {
+    if (this.role(c) !== "CREW") return [];
+    if (!this.isHuman(c)) return BOT_TASKS;
+    let tasks = this.assignments.get(c);
+    if (!tasks) {
+      tasks = dealTasks(this.castSeed, c);
+      this.assignments.set(c, tasks);
+    }
+    return tasks;
+  }
+
+  completedTasks(c: Colour): ReadonlySet<TaskId> {
     let done = this.completed.get(c);
     if (!done) this.completed.set(c, done = new Set());
     return done;
@@ -566,11 +633,14 @@ export class Sim {
     if (this.mirror && this.mirroredTaskGoal !== null) return this.mirroredTaskGoal;
     // Keep the original goal unless it exceeds every surviving player's remaining
     // unique tasks. Work already credited to a dead player still counts.
-    let target = 0, capacity = this.tasksDone;
+    // Ghost work helps reach the existing goal without raising the cap or
+    // making the living crew depend on a dead player staying connected.
+    let target = 0, capacity = this.tasksDone - this.ghostCredits;
     for (const c of this.allColours) {
       if (this.role(c) !== "CREW" || (!this.strategicTasks && !this.isHuman(c))) continue;
-      target += this.strategicTasks ? (this.freeplay ? 3 : AI_TASK_QUOTA) : NO_OF_MISSIONS;
-      if (this.ent(c).alive) capacity += NO_OF_MISSIONS - (this.completed.get(c)?.size ?? 0);
+      const count = this.assignedTasks(c).length;
+      target += this.strategicTasks ? (this.freeplay ? 3 : AI_TASK_QUOTA) : count;
+      if (this.ent(c).alive) capacity += count - (this.completed.get(c)?.size ?? 0);
     }
     return Math.min(target, capacity);
   }
@@ -578,9 +648,17 @@ export class Sim {
   /** Redistribute unfinished assignments without requiring any duplicate task. */
   get botTaskLimit(): number {
     const crew = this.aliveColours().filter(c => this.role(c) === "CREW");
-    const assigned = crew.reduce((sum, c) => sum + (this.completed.get(c)?.size ?? 0), 0);
-    const needed = this.taskGoal - this.tasksDone + assigned;
-    return Math.max(AI_TASK_QUOTA + (this.freeplay ? 2 : 0), Math.ceil(needed / Math.max(1, crew.length)));
+    let needed = this.taskGoal - this.tasksDone, humanCapacity = 0, bots = 0;
+    for (const c of crew) {
+      needed += this.completed.get(c)?.size ?? 0;
+      if (this.isHuman(c)) humanCapacity += this.assignedTasks(c).length;
+      else bots++;
+    }
+    // When only a few crew survive, a human's five assignments may cover
+    // less than an even share. Allow bots to finish the difference.
+    return Math.max(AI_TASK_QUOTA + (this.freeplay ? 2 : 0),
+      Math.ceil(needed / Math.max(1, crew.length)),
+      Math.ceil((needed - humanCapacity) / Math.max(1, bots)));
   }
 
   private checkWin(): boolean {
@@ -832,24 +910,38 @@ export class Sim {
     return { kind: "none", label: "" };
   }
 
-  taskCompleted(id: string, who: Colour | null = this.human) {
-    if (this.phase !== "playing" || !who || !this.entities.get(who)?.alive || !TASKS.some(t => t.id === id)) return;
+  taskCompleted(id: TaskId, who: Colour | null = this.human, positionTolerance = 0) {
+    if (this.phase !== "playing" || !who || !this.entities.has(who)) return false;
+    const ghost = !this.ent(who).alive;
+    if (ghost && (!this.isHuman(who) || !this.ghosts.has(who))) return false;
     // Imposters have fake tasks: doing one must not count towards the crew's task win.
     if (this.role(who) === "IMPOSTER") {
       this.log("task", `Fake task done: ${id} (imposter)`, { id, fake: true, agent: who });
-      return;
+      return false;
     }
-    if (this.completedTasks(who).has(id)) return;
+    if (!this.assignedTasks(who).includes(id) || this.completedTasks(who).has(id)) return false;
+    if (ghost) {
+      const { pos, radius } = taskDef(id);
+      const { x, y } = this.ghosts.get(who)!;
+      if (Math.hypot(x - pos[0], y - pos[1]) > radius + positionTolerance) return false;
+    }
     this.completed.get(who)!.add(id);
-    for (const witness of this.aliveColours()) {
-      if (witness === who || this.hidden.has(witness)) continue;
-      if (this.dist(this.ent(witness), this.ent(who)) <= 200 && this.canSee(this.ent(witness), this.ent(who))) {
-        const agent = this.agents.get(witness); if (agent instanceof SimpleAgent) agent.witness(who, "task");
-      }
-    }
     this.tasksDone++;
-    this.log("task", `Task complete: ${id} (${this.tasksDone}/${this.taskGoal})`, { id, agent: who });
+    if (ghost) {
+      this.ghostCredits++;
+      // The task name would reveal which station a ghost is standing at.
+      this.log("task", `Crew task complete (${this.tasksDone}/${this.taskGoal})`);
+    } else {
+      for (const witness of this.aliveColours()) {
+        if (witness === who || this.hidden.has(witness)) continue;
+        if (this.dist(this.ent(witness), this.ent(who)) <= 200 && this.canSee(this.ent(witness), this.ent(who))) {
+          const agent = this.agents.get(witness); if (agent instanceof SimpleAgent) agent.witness(who, "task");
+        }
+      }
+      this.log("task", `Task complete: ${id} (${this.tasksDone}/${this.taskGoal})`, { id, agent: who });
+    }
     this.checkWin();
+    return true;
   }
 
   /** Called every playing tick when a human is in the match. */
@@ -902,6 +994,7 @@ export class Sim {
     if (this.tick % 30 === 0) this.recordPositions();
     if (this.freeplay) this.stepFreeplay();
     if (this.phase !== "playing") return;
+    this.stepGhosts();
     if (this.killCooldown > 0) this.killCooldown--;
     if (this.meetingCooldown > 0) this.meetingCooldown--;
     this.ticksSinceMeeting++;
@@ -944,7 +1037,7 @@ export class Sim {
   // ---- online multiplayer: host snapshots / guest mirror ------------------------
 
   /** Full state for the relay. Participant views are filtered before delivery. */
-  snapshot(): Snapshot {
+  snapshot(includeGhosts = false): Snapshot {
     return {
       tick: this.tick, phase: this.phase, winner: this.winner, imposter: this.imposter,
       colours: this.allColours,
@@ -954,6 +1047,9 @@ export class Sim {
         return [c, Math.round(e.x), Math.round(e.y), e.alive ? 1 : 0, e.facing, e.frame.up, e.frame.down, e.frame.left, e.frame.right, e.moving ? 1 : 0] as SnapEnt;
       }),
       bodies: this.deadBodies,
+      ...(includeGhosts && {
+        ghosts: Array.from(this.ghosts, ([c, g]) => [c, Math.round(g.x), Math.round(g.y), g.facing, g.moving]),
+      }),
       killCooldown: this.killCooldown, meetingCooldown: this.meetingCooldown, sabotageCd: this.sabotageCd,
       meetingPhase: this.meetingPhase, meetingTimer: this.meetingTimer, meetingTrigger: this.meetingTrigger,
       votes: [...this.votes.entries()], dialogue: this.dialogueMessages,
@@ -989,6 +1085,12 @@ export class Sim {
     }
     this.tick = s.tick; this.phase = s.phase; this.winner = s.winner;
     this.deadBodies = s.bodies;
+    this.ghosts.clear();
+    if (this.human && !this.ent(this.human).alive && s.ghosts) {
+      for (const [c, x, y, facing, moving] of s.ghosts) {
+        if (this.entities.get(c)?.alive === false) this.ghosts.set(c, { x, y, facing, moving });
+      }
+    }
     this.killCooldown = s.killCooldown; this.meetingCooldown = s.meetingCooldown; this.sabotageCd = s.sabotageCd;
     this.meetingPhase = s.meetingPhase; this.meetingTimer = s.meetingTimer; this.meetingTrigger = s.meetingTrigger;
     this.votes = new Map(s.votes); this.dialogueMessages = s.dialogue;

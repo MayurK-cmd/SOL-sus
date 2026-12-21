@@ -4,16 +4,17 @@
 // minigame and input handlers run here, so suspending a tab cannot pause a room.
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { Assets, Audio_, loadAssets } from "~/engine/assets";
-import { COLOURS, Colour, DT, HEIGHT, WIDTH } from "~/engine/constants";
+import { COLOURS, Colour, HEIGHT, WIDTH } from "~/engine/constants";
 import type { CrewView } from "~/engine/crew-lobby";
 import { BUILD_LLM_MODE } from "~/engine/llm-mode.generated";
 import { HitRegion, observeCanvas, overlayPoint, render } from "~/engine/render";
 import { HumanInput, Sim, SimEvent, Snapshot } from "~/engine/sim";
 import { playerActions, type PlayerAction } from "~/engine/player-actions";
 import { shouldPlayKillSound } from "~/engine/public-events";
-import { ADMIN_MAP, GAS_CAN_POS, GAS_CAN_RADIUS, SECURITY_MONITOR, TASKS, TaskUI } from "~/engine/tasks";
+import { TaskUI } from "~/engine/tasks";
+import { TaskBoard, TaskPrompt } from "./TaskBoard";
 import { LobbyPlayer, Room, RoomMsg } from "~/net/room";
 import { VoiceMesh } from "~/net/voice";
 import TouchControls from "./TouchControls";
@@ -23,7 +24,6 @@ import PlayerSidebar from "./PlayerSidebar";
 import Lobby, { GameLoading } from "./Lobby";
 import RoomCodeForm from "./RoomCodeForm";
 
-const near = (e: { x: number; y: number }, p: [number, number], r: number) => Math.hypot(e.x - p[0], e.y - p[1]) <= r;
 type Stage = "menu" | "lobby" | "playing";
 type Act = "vent" | "emergency" | "lights" | "reactor" | "tp" | "gas";
 type Seat = { t: "resume"; room: string; token: string };
@@ -78,12 +78,25 @@ export default function OnlineGame() {
   const voice = useRef<VoiceMesh | null>(null);
   const sim = useRef<Sim | null>(null);
   const tasks = useRef<TaskUI | null>(null);
+  const [, refreshTasks] = useReducer(n => n + 1, 0);
   const me = useRef<Colour>("Red");
   const matchId = useRef<string>("");
   const hits = useRef<HitRegion[]>([]);
   const keys = useRef(new Set<string>());
   const showMap = useRef(false);
   const peers = useRef<number[]>([]);
+  const seats = useRef<Record<number, Colour>>({});
+
+  // Drop existing WebRTC connections when the two players can no longer
+  // speak to one another. Signalling alone cannot silence an open stream.
+  const syncVoice = useCallback(() => {
+    const mesh = voice.current;
+    if (!mesh?.active) return;
+    const s = sim.current;
+    if (!s || s.phase === "over") return mesh.sync(peers.current);
+    const alive = s.ent(me.current).alive;
+    mesh.sync(peers.current.filter(id => s.entities.get(seats.current[id])?.alive === alive));
+  }, []);
 
   useEffect(() => {
     let dead = false;
@@ -234,7 +247,6 @@ export default function OnlineGame() {
           r.isHost = player.host;
           setIsHost(player.host);
           peers.current = roster.filter((p) => p.connected !== false).map((p) => p.id);
-          voice.current?.sync(peers.current);
           if (m.started && !sim.current && !awaiting) {
             awaiting = true;
             lastSnapshot = lastPacket;
@@ -248,12 +260,17 @@ export default function OnlineGame() {
             setStage("lobby");
             setStatus("");
           }
+          syncVoice();
           return;
         }
-        if (m.t === "task-rejected") {
+        if (m.t === "task-accepted" || m.t === "task-rejected") {
           const tk = tasks.current;
-          if (tk) tk.restore(m.done ?? [...tk.done].filter((id) => id !== m.id), !!m.hasGasCan);
-          setError("That task could not be recorded. Return to its panel to try again.");
+          if (!tk || m.matchId !== matchId.current || m.id !== tk.pending) return;
+          if (m.t === "task-accepted") tk.confirm(m.id, m.done, m.hasGasCan);
+          else {
+            tk.restore(m.done, m.hasGasCan);
+            setError("That task could not be recorded. Return to its panel to try again.");
+          }
           return;
         }
         if (m.t !== "bcast") return;
@@ -262,21 +279,25 @@ export default function OnlineGame() {
           const assign = m.assign as Record<string, Colour>;
           const colour = assign?.[String(r.id)];
           if (!COLOURS.includes(colour)) return retry("No player colour was assigned.");
+          if (!Array.isArray(m.assigned)) return leave("This server needs an update to assign tasks.");
           clearMatch();
           setError(null);
           setStatus("Joining match…");
           me.current = colour;
+          seats.current = assign;
           matchId.current = m.matchId;
           const s = new Sim(assets.current!.mapData, { human: colour, humans: Object.values(assign), preGameTicks: 0 });
           s.mirror = true;
           s.eventLog.length = 0;
           s.fullLog.length = 0;
           sim.current = s;
-          const tk = tasks.current = new TaskUI({
+          const tk = tasks.current = new TaskUI(m.assigned, {
             sfx: (n) => audio.current?.play(n),
-            stop: (n) => audio.current?.stop(n),
-            complete: (id) => {
-              if (s.phase === "playing" && s.ent(colour).alive) sendInput({ k: "task", id });
+            changed: refreshTasks,
+            submit: id => {
+              setError(null);
+              const ghost = s.ghosts.has(colour);
+              sendInput(id === "gas" ? { k: "act", a: "gas", ghost } : { k: "task", id, ghost });
             },
           });
           tk.restore(m.done ?? [], !!m.hasGasCan);
@@ -290,10 +311,12 @@ export default function OnlineGame() {
           const snap = m.s as Snapshot;
           if (!snap.colours.includes(me.current)) return retry("Your character is missing.");
           if (awaiting || snap.tick !== s.tick) lastSnapshot = lastPacket;
+          const wasAlive = s.ent(me.current).alive;
           s.applySnapshot(snap);
+          syncVoice();
           setActions(playerActions(s));
           live = s.phase !== "over";
-          if (s.phase !== "playing" || !s.ent(me.current).alive) {
+          if (s.phase !== "playing" || (wasAlive && !s.ent(me.current).alive)) {
             if (tasks.current?.open) tasks.current.close();
             showMap.current = false;
           }
@@ -343,7 +366,7 @@ export default function OnlineGame() {
         delete (window as DebugWindow).__voice;
       }
     };
-  }, [request, clearMatch, leave, onSimEvent, sendInput, stopVoice]);
+  }, [request, clearMatch, leave, onSimEvent, sendInput, stopVoice, syncVoice]);
 
   const toggleVoice = async () => {
     const r = room.current;
@@ -356,7 +379,7 @@ export default function OnlineGame() {
       await v.start();
       if (voice.current !== v || !v.active) return;
       if (diagnostics) (window as DebugWindow).__voice = v;
-      v.sync(peers.current);
+      syncVoice();
       setVoiceOn(true);
       setVoiceBusy(false);
     } catch {
@@ -380,22 +403,11 @@ export default function OnlineGame() {
     const t = tasks.current;
     if (!s || !t || s.phase !== "playing" || t.open) return;
     const c = me.current;
-    const e = s.ent(c);
-    if (!e.alive) return;
+    if (showMap.current) return;
     const prompt = s.humanPrompt(c);
     if (prompt.kind === "vent") return act("vent");
     if (prompt.kind === "emergency") return act("emergency");
-    if (near(e, SECURITY_MONITOR.pos, SECURITY_MONITOR.radius)) return t.openOverlay("security");
-    if (near(e, ADMIN_MAP.pos, ADMIN_MAP.radius)) return t.openOverlay("admin");
-    if (s.role(c) === "IMPOSTER") return;
-    if (!t.hasGasCan && !t.done.has("fuel") && near(e, GAS_CAN_POS, GAS_CAN_RADIUS)) {
-      act("gas");
-      t.hasGasCan = true;
-      audio.current?.play("pick_gas");
-      return;
-    }
-    const def = TASKS.find((d) => !t.done.has(d.id) && near(e, d.pos, d.radius));
-    if (def) { setError(null); t.openTask(def.id); }
+    t.use(s);
   }, [act]);
 
   const rematch = useCallback(() => {
@@ -403,14 +415,12 @@ export default function OnlineGame() {
   }, []);
 
   // Movement is refreshed even while a key is held. Discrete actions (e.g.
-  // venting) are sent once. Minigames advance at 60 Hz on every display.
+  // venting) are sent once.
   useEffect(() => {
     if (stage !== "playing" || status) return;
     const canvas = canvasRef.current!;
     const ctx = canvas.getContext("2d")!;
     let raf = 0;
-    let last = performance.now();
-    let acc = 0;
     let lastIn = "";
     let lastInAt = 0;
     let killUntil = 0;
@@ -421,7 +431,7 @@ export default function OnlineGame() {
 
     const sendKeys = (now: number) => {
       const s = sim.current;
-      if (!s || s.phase !== "playing" || !s.ent(me.current).alive) return;
+      if (!s || s.phase !== "playing" || !s.playerPosition(me.current)) return;
       const k = keys.current;
       const input: HumanInput = {
         left: k.has("ArrowLeft") || k.has("KeyA"), right: k.has("ArrowRight") || k.has("KeyD"),
@@ -443,12 +453,7 @@ export default function OnlineGame() {
       if (!s || !tk) return;
       if (s.phase !== "over") {
         raf = requestAnimationFrame(frame);
-        acc += Math.min(0.25, Math.max(0, (now - last) / 1000));
-        last = now;
-        while (acc >= DT) {
-          tk.step(assets.current!);
-          acc -= DT;
-        }
+        tk.update(s, showMap.current);
         sendKeys(now);
         // Snapshots arrive at 20 Hz. Repaint between them only for local UI.
         if (s === drawnSim && s.tick === drawnTick && showMap.current === drewMap && !tk.open && !drewTask) return;
@@ -471,6 +476,7 @@ export default function OnlineGame() {
     });
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (tasks.current?.open && !tasks.current.monitor) return;
       if ((e.target as HTMLElement)?.tagName === "INPUT") return;
       if (["Space", "Enter", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab", "AltLeft", "AltRight"].includes(e.code)) e.preventDefault();
       const s = sim.current;
@@ -478,10 +484,10 @@ export default function OnlineGame() {
       if (!s || !tk || e.repeat) return;
       if (e.code === "KeyM") return toggleMute();
       if (s.phase === "over" && e.code === "Space") return rematch();
-      if (s.phase !== "playing" || !s.ent(me.current).alive) return;
+      if (s.phase !== "playing" || !s.playerPosition(me.current)) return;
       keys.current.add(e.code);
-      tk.keyDown(e.code);
-      if (e.code === "Escape" && tk.open) tk.close();
+      if (e.code === "Escape" && showMap.current) showMap.current = false;
+      else if (e.code === "Escape" && tk.open) tk.close();
       else if (!tk.open) {
         // A quick tap can otherwise send both edges between two server ticks.
         const imposter = s.isActiveImposter(me.current);
@@ -491,20 +497,19 @@ export default function OnlineGame() {
           audio.current?.play("pause");
         }
         if (e.code === "Space") interact();
-        if ((imposter || s.night) && (e.code === "ControlLeft" || e.code === "ControlRight")) act("lights");
-        if ((imposter || s.reactorCritical) && (e.code === "ShiftLeft" || e.code === "ShiftRight")) act("reactor");
+        const alive = s.ent(me.current).alive;
+        if (alive && (imposter || s.night) && (e.code === "ControlLeft" || e.code === "ControlRight")) act("lights");
+        if (alive && (imposter || s.reactorCritical) && (e.code === "ShiftLeft" || e.code === "ShiftRight")) act("reactor");
         if (imposter && (e.code === "AltLeft" || e.code === "AltRight")) act("tp");
       }
       sendKeys(performance.now());
     };
     const onKeyUp = (e: KeyboardEvent) => {
       keys.current.delete(e.code);
-      tasks.current?.keyUp(e.code);
       sendKeys(performance.now());
     };
     const onBlur = () => {
       killUntil = 0;
-      keys.current.forEach((code) => tasks.current?.keyUp(code));
       keys.current.clear();
       sendKeys(performance.now());
     };
@@ -520,12 +525,15 @@ export default function OnlineGame() {
     };
   }, [stage, status, interact, act, sendInput, rematch, toggleMute]);
 
+  const toggleMap = () => { showMap.current = !showMap.current; };
+
   const onCanvasClick = (ev: React.MouseEvent<HTMLCanvasElement>) => {
     const s = sim.current;
-    if (!s || status || !s.ent(me.current).alive) return;
+    if (!s || status) return;
+    if (tasks.current?.monitor) return tasks.current.close();
+    if (showMap.current) return toggleMap();
     const { x, y } = overlayPoint(ev.currentTarget, ev.clientX, ev.clientY);
-    if (s.phase === "playing" && tasks.current?.open && assets.current) return tasks.current.click(x, y, assets.current);
-    if (s.phase !== "meeting" || s.meetingPhase !== 2) return;
+    if (!s.ent(me.current).alive || s.phase !== "meeting" || s.meetingPhase !== 2) return;
     const h = hits.current.find((q) => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h);
     if (!h) return;
     audio.current?.play("selected");
@@ -533,9 +541,11 @@ export default function OnlineGame() {
   };
 
   const seat = players.find(p => p.id === room.current?.id);
+  const ghostVoice = stage === "playing" && !over && tasks.current?.ghost;
   const voiceButton = (
     <button className={stage === "playing" ? "btn small" : "btn ghost"} disabled={!!status || voiceBusy} onClick={toggleVoice}>
-      {voiceBusy ? "Connecting microphone…" : voiceOn ? `Leave voice (${voicePeers} connected)` : stage === "lobby" ? "Join voice chat" : "Join voice"}
+      {voiceBusy ? "Connecting microphone…" : voiceOn ? `Leave ${ghostVoice ? "ghost " : ""}voice (${voicePeers} connected)`
+        : stage === "lobby" ? "Join voice chat" : ghostVoice ? "Join ghost voice" : "Join voice"}
     </button>
   );
   const spectatorLink = <Link href={`/watch?room=${code}`} target="_blank" rel="noopener noreferrer">Spectator link</Link>;
@@ -627,10 +637,12 @@ export default function OnlineGame() {
     <div className="gamewrap match-layout">
       <div className="canvasbox">
         <canvas ref={canvasRef} width={WIDTH} height={HEIGHT} onClick={onCanvasClick} />
+        {!status && !over && tasks.current && <TaskPrompt tasks={tasks.current} useStation={interact} toggleMap={toggleMap} />}
         {status && <div className="overlay" role="status">{status}</div>}
       </div>
       {!over && !status && <TouchControls mode="online" actions={actions} />}
       {error && <p role="alert" style={{ color: "#ff8b8b", padding: "12px 0" }}>{error}</p>}
+      {!status && !over && tasks.current && <TaskBoard tasks={tasks.current} toggleMap={toggleMap} />}
       <div className="toolbar">
         <Link href="/" onClick={() => leave()}>← Home</Link>
         {voiceButton}
