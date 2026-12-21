@@ -97,11 +97,13 @@ pub mod solsus_solana {
     /// Create AgentStats PDA. Idempotent across games.
     /// Replaces: AgentRegistry.registerAgent(name)
     pub fn register_agent(ctx: Context<RegisterAgent>, colour: String) -> Result<()> {
+        require!(colour.len() <= 32, SolSusError::QuestionTooLong);
         let s = &mut ctx.accounts.agent_stats;
         s.colour = colour.clone();
         s.games_played = 0;
         s.wins = 0;
         s.bump = ctx.bumps.agent_stats;
+        s.authority = ctx.accounts.authority.key();
         emit!(AgentCreated { colour, authority: ctx.accounts.authority.key() });
         Ok(())
     }
@@ -110,8 +112,8 @@ pub mod solsus_solana {
     /// Replaces: AgentRegistry.updateAgent(id, won)
     pub fn update_agent(ctx: Context<UpdateAgent>, colour: String, won: bool) -> Result<()> {
         let s = &mut ctx.accounts.agent_stats;
-        s.games_played += 1;
-        if won { s.wins += 1; }
+        s.games_played = s.games_played.checked_add(1).ok_or(SolSusError::Overflow)?;
+        if won { s.wins = s.wins.checked_add(1).ok_or(SolSusError::Overflow)?; }
         emit!(AgentUpdated { colour: s.colour.clone(), won });
         Ok(())
     }
@@ -650,6 +652,7 @@ pub mod solsus_solana {
     pub fn create_token_reward(ctx: Context<CreateTokenReward>, _game_id: u64, _colour: String, percentage: u8) -> Result<()> {
         let pool = &ctx.accounts.prize_pool;
         require!(!pool.distributed, SolSusError::PoolAlreadyDistributed);
+        require!(percentage <= 100, SolSusError::WrongPercentageSum);
         let amount = (((pool.prize_pool as u128)
             .checked_mul(percentage as u128)
             .ok_or(SolSusError::Overflow)?)
@@ -835,8 +838,12 @@ pub struct AgentStats {
     pub games_played: u64,
     pub wins: u64,
     pub bump: u8,
+    // Wallet that registered the colour; only it may update the stats.
+    // Accounts created before this field existed fail to deserialize, so
+    // update_agent fails closed on them.
+    pub authority: Pubkey,
 }
-impl AgentStats { pub const LEN: usize = 8 + 4 + 32 + 8 + 8 + 1; }
+impl AgentStats { pub const LEN: usize = 8 + 4 + 32 + 8 + 8 + 1 + 32; }
 
 #[account]
 #[derive(Default)]
@@ -1019,7 +1026,7 @@ pub struct RegisterAgent<'info> {
 #[derive(Accounts)]
 #[instruction(colour: String)]
 pub struct UpdateAgent<'info> {
-    #[account(mut, seeds = [b"agent", colour.as_bytes()], bump = agent_stats.bump)]
+    #[account(mut, seeds = [b"agent", colour.as_bytes()], bump = agent_stats.bump, has_one = authority)]
     pub agent_stats: Account<'info, AgentStats>,
     pub authority: Signer<'info>,
 }
@@ -1345,8 +1352,12 @@ pub struct DepositPrize<'info> {
 #[derive(Accounts)]
 #[instruction(game_id: u64, colour: String, percentage: u8)]
 pub struct CreateTokenReward<'info> {
+    // Only the pool authority may create reward pots: claim_prize_reward pays
+    // out against any TokenReward PDA, so an unauthenticated create would let
+    // anyone add a claimable pot or pre-empt the real one.
     #[account(
-        seeds = [b"prize_pool", game_id.to_le_bytes().as_ref()], bump = prize_pool.bump
+        seeds = [b"prize_pool", game_id.to_le_bytes().as_ref()], bump = prize_pool.bump,
+        has_one = authority
     )]
     pub prize_pool: Account<'info, PrizePool>,
     #[account(

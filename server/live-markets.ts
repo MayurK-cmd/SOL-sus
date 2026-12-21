@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionExpiredBlockheightExceededError, TransactionInstruction } from "@solana/web3.js";
 
 const discriminator = (name: string) => createHash("sha256").update(`global:${name}`).digest().subarray(0, 8);
 const meta = (pubkey: PublicKey, isSigner: boolean, isWritable: boolean) => ({ pubkey, isSigner, isWritable });
@@ -31,12 +31,25 @@ export class LiveMarkets {
     return { closesAt: Number(account.data.readBigInt64LE(56)), refundAt: Number(account.data.readBigInt64LE(64)), status: account.data[88] };
   }
   private async send(ix: TransactionInstruction) {
-    const recent = await this.connection.getLatestBlockhash("confirmed");
-    const tx = new Transaction({ ...recent, feePayer: this.signer.publicKey }).add(ix);
-    tx.sign(this.signer);
-    const signature = await this.connection.sendRawTransaction(tx.serialize());
-    const confirmation = await this.connection.confirmTransaction({ signature, ...recent }, "confirmed");
-    if (confirmation.value.err) throw new Error(`Transaction failed: ${JSON.stringify(confirmation.value.err)}`);
+    // Same policy as src/server/chain.ts: a priority fee so the transaction lands on a busy
+    // devnet, and a resend only when the blockhash expired (the transaction never landed).
+    const microLamports = Number(process.env.SOLANA_PRIORITY_MICRO_LAMPORTS ?? 20_000);
+    for (let attempt = 1; ; attempt++) {
+      const recent = await this.connection.getLatestBlockhash("confirmed");
+      const tx = new Transaction({ ...recent, feePayer: this.signer.publicKey });
+      if (microLamports > 0) tx.add(ComputeBudgetProgram.setComputeUnitPrice({ microLamports }));
+      tx.add(ix);
+      tx.sign(this.signer);
+      const signature = await this.connection.sendRawTransaction(tx.serialize());
+      try {
+        const confirmation = await this.connection.confirmTransaction({ signature, ...recent }, "confirmed");
+        if (confirmation.value.err) throw new Error(`Transaction failed: ${JSON.stringify(confirmation.value.err)}`);
+        return;
+      } catch (e) {
+        if (attempt < 3 && e instanceof TransactionExpiredBlockheightExceededError) continue;
+        throw e;
+      }
+    }
   }
   async create(id: string, closesAt: number, refundAt: number) {
     const existing = await this.read(id);

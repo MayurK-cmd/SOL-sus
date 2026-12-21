@@ -140,6 +140,13 @@ async function main() {
     assert(pool.prizePool === 90_000_000n && pool.platformFee === 10_000_000n, "90/10 split");
   });
 
+  await step("create_token_reward rejects a non-authority and percentage > 100", async () => {
+    const stranger = Keypair.generate();
+    await send(kp, SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: stranger.publicKey, lamports: 20_000_000 }));
+    await expectFail("stranger creates a reward pot", async () => send(stranger, await createTokenRewardIx(gameId, colour, 100, stranger.publicKey)));
+    await expectFail("authority creates a 101% pot", async () => send(kp, await createTokenRewardIx(gameId, colour, 101, kp.publicKey)));
+  });
+
   await step("distribute_prize_rewards 100% to token", async () => {
     const poolpk = prizePoolPda(gameId);
     const mint = agentMintPda(colour);
