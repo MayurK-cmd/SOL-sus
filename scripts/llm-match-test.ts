@@ -2,8 +2,28 @@
 import assert from "node:assert/strict";
 import {Sim} from "../src/engine/sim";
 import {LlmBrain, type LlmMode} from "../src/engine/llm";
+import {SimpleAgent} from "../src/engine/agents";
 const map=JSON.parse(readFileSync(new URL("../public/data/map.json",import.meta.url),"utf8"));
 async function main(){
+ for (const mode of ["lite", "full"] as const) {
+  const s = new Sim(map, { seed: 0, imposter: "White", preGameTicks: 0 });
+  const green = s.agents.get("Green");
+  assert(green instanceof SimpleAgent);
+  green.witnessKill("White", "Red");
+  s.ent("Red").alive = false;
+  s.startMeeting("Blue");
+  const requested: string[] = [];
+  const brain = new LlmBrain(mode, async (_url, init) => {
+   const { intents } = JSON.parse(String(init?.body)) as { intents: { speaker: string }[] };
+   requested.push(...intents.map(i => i.speaker));
+   return Response.json({ lines: { Green: "I didn't see anything." } });
+  });
+  brain.tick(s);
+  await new Promise<void>(resolve => setTimeout(resolve, 0));
+  assert(requested.length && !requested.includes("Green"), mode + " keeps eyewitness reports local");
+  for (let i = 0; i < 200 && !s.spoken.has("Green"); i++) s.step();
+  assert.equal(s.dialogueMessages[0]?.text, "I saw White kill Red.");
+ }
  // A response 1.7 seconds into an alert still has time to reach its speaker.
  for (const mode of ["lite", "full"] as const) {
   const s = new Sim(map, { seed: 2, preGameTicks: 0 });

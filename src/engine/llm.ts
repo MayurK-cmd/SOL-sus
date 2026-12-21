@@ -27,7 +27,11 @@ export class LlmBrain {
     for (const c of meeting) {
       if (sim.humans.has(c) || sim.spoken.has(c)) continue;
       const agent = sim.agents.get(c);
-      if (agent instanceof SimpleAgent) intents.push(agent.intent ?? agent.prepareIntent(sim.observation(c)));
+      if (agent instanceof SimpleAgent) {
+        const intent = agent.intent ?? agent.prepareIntent(sim.observation(c));
+        // Keep the exact action, suspect and victim in first-hand reports.
+        if (!intent.reason) intents.push(intent);
+      }
     }
     if (!intents.length) return;
     const run = async () => {

@@ -490,7 +490,8 @@ export class Sim {
       if (witness === killerC || witness === victimC || this.hidden.has(witness)) continue;
       const observer = this.ent(witness);
       if (this.dist(observer, victim) <= 200 && this.dist(observer, killer) <= 200 && this.canSee(observer, victim) && this.canSee(observer, killer)) {
-        const agent = this.agents.get(witness); if (agent instanceof SimpleAgent) agent.witness(killerC, "vent");
+        const agent = this.agents.get(witness);
+        if (agent instanceof SimpleAgent) agent.witnessKill(killerC, victimC);
       }
     }
     this.eliminate(victimC);
@@ -501,7 +502,7 @@ export class Sim {
     return true;
   }
 
-  startMeeting(trigger: Colour) {
+  startMeeting(trigger: Colour, reportedBody = false) {
     if (this.phase !== "playing" || this.meetingCooldown > 0 || !this.ent(trigger).alive || this.reactorCritical) return;
     this.phase = "meeting";
     this.meetingPhase = 0;
@@ -513,13 +514,17 @@ export class Sim {
     this.spoken = new Set();
     this.agents.forEach((a) => a.resetVote());
     // Decide public intents before any optional dialogue rewrite is requested.
+    const witnesses = new Set<Colour>();
     for (const c of this.dialogueOrder) {
       const agent = this.agents.get(c);
-      if (!this.humans.has(c) && agent instanceof SimpleAgent) {
-        if (c === trigger && this.deadBodies.length) agent.markSituation("reportBody");
-        agent.prepareIntent(this.observation(c));
+      if (agent instanceof SimpleAgent) {
+        if (c === trigger && reportedBody) agent.markSituation("reportBody");
+        if (agent.prepareIntent(this.observation(c)).reason) witnesses.add(c);
       }
     }
+    // Let the room hear eyewitnesses before anyone announces a skip. Preserve
+    // the shuffled order within each group. Only spoken lines affect others.
+    this.dialogueOrder.sort((a, b) => Number(witnesses.has(b)) - Number(witnesses.has(a)));
     this.hidden.clear();
     for (const ghost of this.ghosts.values()) ghost.moving = false;
     this.allColours.forEach((c) => {
@@ -527,7 +532,7 @@ export class Sim {
       e.vx = e.vy = 0;
       e.moving = false;
     });
-    this.log("meeting", `Meeting called by ${trigger}!`, { trigger, body: this.deadBodies.length > 0 });
+    this.log("meeting", `Meeting called by ${trigger}!`, { trigger, body: reportedBody });
   }
 
   /** Human clicked a candidate (or null for skip) during the voting phase. */
@@ -603,7 +608,7 @@ export class Sim {
             if (other !== c && !this.hidden.has(other) && this.dist(e, this.ent(other)) <= BODY_DETECT_RANGE &&
                 this.canSee(e, this.ent(other)) && Math.hypot(this.ent(other).x-b.x, this.ent(other).y-b.y) <= BODY_DETECT_RANGE) agent.witness(other, "body");
           }
-          this.startMeeting(c);
+          this.startMeeting(c, true);
           return;
         }
       }
@@ -1021,7 +1026,7 @@ export class Sim {
       const agent = this.agents.get(c); if (!(agent instanceof SimpleAgent)) continue;
       const e = this.ent(c);
       const closest = TASKS.reduce((a,b) => Math.hypot(e.x-a.pos[0],e.y-a.pos[1]) < Math.hypot(e.x-b.pos[0],e.y-b.pos[1]) ? a : b);
-      const room = Math.hypot(e.x-closest.pos[0],e.y-closest.pos[1]) < 250 ? closest.title : "the ship";
+      const room = Math.hypot(e.x-closest.pos[0],e.y-closest.pos[1]) < 250 ? closest.room : "the ship";
       const visible = this.aliveColours().filter(o => o !== c && !this.hidden.has(o) && this.dist(e,this.ent(o)) < 200 && this.canSee(e, this.ent(o)));
       agent.observeRoom(room, visible, this.tick);
     }

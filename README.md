@@ -81,8 +81,10 @@ round ends. A new round starts everyone alive.
 - **The Imposter** kills crew in range, uses vents to move unseen, and sabotages the ship. Lights-out limits
 living players' vision until someone flips the breaker. The reactor meltdown starts a 20 second clock that ends the match unless
 the crew reach the reactor panel in time. Sabotage and kill cooldowns apply.
-- **Meetings** start when a body is reported or someone hits the emergency button: an alert, a dialogue phase where
-agents accuse and defend, then a vote. The most-voted player is ejected.
+- **Meetings** start with an alert, followed by discussion and a vote. If a living bot saw someone kill a
+crewmate or use a vent, it speaks first and names the suspect, whoever called the meeting. Other bots give
+these reports more weight than ordinary suspicions. To eject a player, their vote count must beat both
+the skip count and every other player's vote count.
 - **Win conditions:** crew win by reaching the shared task goal or ejecting the Imposter. Imposters win once they equal the
 surviving crew in number, or by letting the reactor melt down. If time runs out, the crew win by default.
 - The crew starts with a shared goal of 27 tasks in Play and Online, or 18 in AI-only rounds. Completed tasks still count
