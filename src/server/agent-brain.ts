@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { SimpleAgent, type PublicIntent } from "../engine/agents";
 import { COLOURS, type Colour } from "../engine/constants";
 import type { Sim } from "../engine/sim";
-import { callLlm, llmConfig, parseJsonObject, type LlmEnv } from "./llm-provider";
+import { callLlm, llmConfig, modelFor, parseJsonObject, type LlmEnv } from "./llm-provider";
 
 /**
  * Per-agent meeting speech written by an LLM on the relay.
@@ -137,7 +137,7 @@ export class ServerBrain {
     const prompt = speechPrompt(view);
     let reason = "rejected";
     try {
-      const text = await callLlm({ system: SPEECH_SYSTEM, prompt, maxTokens: 80, timeoutMs: this.opts.timeoutMs ?? 4000, signal }, this.opts.env, this.opts.send);
+      const text = await callLlm({ system: SPEECH_SYSTEM, prompt, model: modelFor(view.you, this.opts.env), maxTokens: Number((this.opts.env ?? process.env).LLM_MAX_OUTPUT_TOKENS) || 80, timeoutMs: this.opts.timeoutMs, signal }, this.opts.env, this.opts.send);
       const line = acceptLine(view, text);
       const current = this.meeting === meeting && sim.phase === "meeting" && sim.meetingPhase < 2;
       if (line && current && agent.intent === intent && !agent.hasSpoken) {
@@ -155,7 +155,7 @@ export class ServerBrain {
   private record(colour: Colour, source: SpeechEvent["source"], reason: string | undefined, view: AgentView, latencyMs: number, prompt = speechPrompt(view)) {
     const e: SpeechEvent = {
       meeting: this.meetingNo, colour, source, ...(reason ? { reason } : {}),
-      model: llmConfig(this.opts.env).model,
+      model: modelFor(colour, this.opts.env),
       promptHash: createHash("sha256").update(SPEECH_SYSTEM).update(prompt).digest("hex").slice(0, 16),
       latencyMs,
     };
