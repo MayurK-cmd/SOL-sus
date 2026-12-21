@@ -1,74 +1,74 @@
 "use client";
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { fmtSol } from "~/chain/program";
 import { useWallet } from "~/hooks/useWallet";
+import { WalletIcon } from "./WalletModal";
 
 export default function ConnectWallet() {
-  const { publicKey, walletId, wallets, activeWalletName, connect, disconnect, error } = useWallet();
-  const [open, setOpen] = useState(false);
+  const { connection, publicKey, walletId, wallets, activeWalletName, openPicker, disconnect, connecting } = useWallet();
+  const [menu, setMenu] = useState(false);
+  const [balance, setBalance] = useState<bigint | null>(null);
+  const [copied, setCopied] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
   const addr = publicKey?.toBase58();
 
-  if (addr) {
+  const loadBalance = useCallback(async () => {
+    if (!publicKey) return;
+    try { setBalance(BigInt(await connection.getBalance(publicKey))); } catch { setBalance(null); }
+  }, [connection, publicKey]);
+
+  useEffect(() => {
+    if (!menu) return;
+    void loadBalance();
+    const onDown = (e: MouseEvent) => { if (!root.current?.contains(e.target as Node)) setMenu(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMenu(false); };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
+  }, [menu, loadBalance]);
+  useEffect(() => { if (!publicKey) setMenu(false); }, [publicKey]);
+
+  if (!addr) {
     return (
       <div className="wallet">
-        <button
-          className="wallet-btn on"
-          onClick={() => disconnect()}
-          title={`${activeWalletName ?? "Wallet"}: ${addr} — click to disconnect`}
-        >
+        <button className="wallet-btn" onClick={openPicker} aria-haspopup="dialog" title="Connect a Solana wallet">
           <span className="wallet-dot" />
-          {addr.slice(0, 4)}…{addr.slice(-4)}
-          {activeWalletName ? ` · ${activeWalletName}` : ""}
+          {connecting ? "Connecting…" : "Connect wallet"}
         </button>
-        {error && <div className="wallet-err">{error}</div>}
       </div>
     );
   }
 
+  const meta = wallets.find((w) => w.id === walletId) ?? { id: walletId ?? "wallet", name: activeWalletName ?? "Wallet" };
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(addr); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* clipboard blocked */ }
+  };
+
   return (
-    <div className="wallet" style={{ position: "relative" }}>
-      <button className="wallet-btn" onClick={() => setOpen((o) => !o)} title="Connect a Solana wallet">
+    <div className="wallet" ref={root}>
+      <button className="wallet-btn on" onClick={() => setMenu((m) => !m)} aria-haspopup="menu" aria-expanded={menu} title={`${meta.name}: ${addr}`}>
         <span className="wallet-dot" />
-        Connect Wallet
+        {addr.slice(0, 4)}…{addr.slice(-4)}
       </button>
-      {open && (
-        <div
-          style={{
-            position: "absolute", right: 0, top: "calc(100% + 8px)", zIndex: 50,
-            background: "#111", border: "1px solid #333", borderRadius: 10, padding: 10,
-            display: "flex", flexDirection: "column", gap: 6, minWidth: 220,
-          }}
-        >
-          {wallets.map((w) =>
-            w.installed ? (
-              <button
-                key={w.id}
-                className="btn ghost small"
-                style={{ justifyContent: "space-between" }}
-                onClick={async () => { await connect(w.id); setOpen(false); }}
-              >
-                <span>{w.icon ? <img src={w.icon} alt="" width={18} height={18} style={{ verticalAlign: "middle", marginRight: 8 }} /> : null}{w.name}</span>
-                <span style={{ color: "#4ade80" }}>Detected</span>
-              </button>
-            ) : (
-              <a
-                key={w.id}
-                className="btn ghost small"
-                style={{ justifyContent: "space-between", textDecoration: "none" }}
-                href={w.installUrl}
-                target="_blank"
-                rel="noreferrer"
-              >
-                <span>{w.name}</span>
-                <span style={{ color: "#888" }}>Install ↗</span>
-              </a>
-            ),
-          )}
-          <div style={{ fontSize: 11, color: "#888", padding: "2px 4px" }}>
-            {walletId ? "" : "Backpack, Solflare, Phantom & MetaMask (Solana) supported."}
+      {menu && (
+        <div className="wallet-menu" role="menu">
+          <div className="wallet-menu-head">
+            <WalletIcon wallet={meta} size={36} />
+            <div>
+              <strong>{meta.name}</strong>
+              <code title={addr}>{addr.slice(0, 6)}…{addr.slice(-6)}</code>
+            </div>
           </div>
+          <div className="wallet-menu-bal">
+            <span>Devnet balance</span>
+            <strong>{balance === null ? "…" : `${fmtSol(balance)} SOL`}</strong>
+          </div>
+          <button role="menuitem" onClick={() => void copy()}>{copied ? "Copied ✓" : "Copy address"}</button>
+          <a role="menuitem" href={`https://explorer.solana.com/address/${addr}?cluster=devnet`} target="_blank" rel="noreferrer">View on Solana Explorer ↗</a>
+          <button role="menuitem" onClick={() => { setMenu(false); openPicker(); }}>Switch wallet</button>
+          <button role="menuitem" className="danger" onClick={() => { setMenu(false); void disconnect(); }}>Disconnect</button>
         </div>
       )}
-      {error && !open && <div className="wallet-err">{error}</div>}
     </div>
   );
 }

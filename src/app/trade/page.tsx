@@ -1,5 +1,6 @@
 "use client";
 
+import ConnectWallet from "~/components/ConnectWallet";
 import { PublicKey } from "@solana/web3.js";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -17,7 +18,7 @@ const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "
 type Toast = { id: number; msg: string; type: "info" | "success" | "error" };
 
 export default function TradePage() {
-  const { connection, publicKey, activeWalletName, connect, disconnect, sendTx, error } = useWallet();
+  const { connection, publicKey, sendTx, error } = useWallet();
   const [tokens, setTokens] = useState<AgentTokenState[] | null>(null);
   const [balances, setBalances] = useState<Record<string, bigint>>({});
   const [busy, setBusy] = useState<string | null>(null);
@@ -187,10 +188,7 @@ export default function TradePage() {
           <span className="network-badge">Solana · Agent Tokens</span>
         </div>
         <div style={{ textAlign: "right" }}>
-          <button className={"btn" + (publicKey ? " connected" : "")} onClick={() => (publicKey ? disconnect() : connect())}>
-            {publicKey ? `Disconnect${activeWalletName ? " · " + activeWalletName : ""}` : "Connect Wallet"}
-          </button>
-          {publicKey && <div style={{ fontSize: 14, color: "#aaa", marginTop: 5 }}>{publicKey.toBase58().slice(0, 6)}...{publicKey.toBase58().slice(-4)}</div>}
+          <ConnectWallet />
         </div>
       </header>
 

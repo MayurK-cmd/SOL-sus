@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
+import WalletModal from "~/components/WalletModal";
 
 // Use the variable font from google/fonts (ofl/spacegrotesk) without a build-time network request.
 const grotesk = localFont({
@@ -18,7 +19,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body className={grotesk.variable}>{children}</body>
+      <body className={grotesk.variable}>{children}<WalletModal /></body>
     </html>
   );
 }

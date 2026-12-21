@@ -1,6 +1,6 @@
 "use client";
 import { Connection, PublicKey, Transaction, type Signer } from "@solana/web3.js";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { RPC_URL } from "~/chain/program";
 
 // Multi-wallet support: Backpack, Solflare, Phantom and MetaMask (native
@@ -145,13 +145,40 @@ async function standardConnect(wallet: AnyWallet): Promise<{ account: AnyWallet;
   return { account, publicKey: new PublicKey(account.address) };
 }
 
+// One wallet session for the whole page: every useWallet() reads this store, so connecting in the
+// picker, the header or a match sidebar updates them all. connect() with no wallet and nothing
+// remembered opens the picker (<WalletModal/>) instead of guessing.
+interface WalletState {
+  publicKey: PublicKey | null;
+  walletId: WalletId | null;
+  error: string | null;
+  connecting: WalletId | null;
+  pickerOpen: boolean;
+}
+let state: WalletState = { publicKey: null, walletId: null, error: null, connecting: null, pickerOpen: false };
+let activeWallet: ActiveWallet | null = null;
+let autoReconnectTried = false;
+const subscribers = new Set<() => void>();
+function setState(patch: Partial<WalletState>) {
+  state = { ...state, ...patch };
+  subscribers.forEach((f) => f());
+}
+const subscribe = (f: () => void) => { subscribers.add(f); return () => { subscribers.delete(f); }; };
+const snapshot = () => state;
+const SERVER_STATE = state;
+export const openWalletPicker = () => setState({ pickerOpen: true, error: null });
+export const closeWalletPicker = () => setState({ pickerOpen: false, connecting: null });
+
+function friendlyError(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e);
+  if (/reject|denied|cancel|declined/i.test(msg)) return "Request cancelled in the wallet.";
+  return msg;
+}
+
 export function useWallet() {
   const connection = useMemo(() => new Connection(RPC_URL, "confirmed"), []);
-  const [publicKey, setPublicKey] = useState<PublicKey | null>(null);
-  const [walletId, setWalletId] = useState<WalletId | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { publicKey, walletId, error, connecting, pickerOpen } = useSyncExternalStore(subscribe, snapshot, () => SERVER_STATE);
   const [wallets, setWallets] = useState<DetectedWallet[]>([]);
-  const active = useRef<ActiveWallet | null>(null);
 
   const detect = useCallback((): DetectedWallet[] => {
     const inj = legacyInjected();
@@ -199,14 +226,15 @@ export function useWallet() {
 
   const connect = useCallback(
     async (id?: WalletId, opts?: { silent?: boolean }) => {
-      setError(null);
       const silent = !!opts?.silent;
+      if (!silent) setState({ error: null });
       const inj = legacyInjected();
       let want = typeof id === "string" ? id : null;
       if (!want && typeof window !== "undefined") {
         try { want = window.localStorage.getItem(STORAGE_KEY); } catch { /* noop */ }
       }
       const detected = detect();
+      if (!want && !silent) { openWalletPicker(); return; }
       const pickStandard = (wid: string) => solanaStandardWallets().find((w) => standardIdFor(w) === wid);
 
       const tryLegacy = async (wid: string): Promise<ActiveWallet | null> => {
@@ -229,33 +257,29 @@ export function useWallet() {
         return { id: wid, publicKey: pk, standardWallet: w, standardAccount: account };
       };
 
+      if (!silent && want) setState({ connecting: want });
       try {
         let chosen: ActiveWallet | null = null;
         const order = want
           ? [want]
           : detected.filter((d) => d.installed).map((d) => d.id);
+        let lastError: unknown = null;
+        const attempt = (p: Promise<ActiveWallet | null>) => p.catch((e) => { lastError = e; return null; });
         for (const wid of order) {
-          chosen = (await tryLegacy(wid).catch(() => null)) ?? (await tryStandard(wid).catch(() => null));
+          chosen = (await attempt(tryLegacy(wid))) ?? (await attempt(tryStandard(wid)));
           if (chosen) break;
           if (silent) continue;
         }
         if (!chosen) {
           const name = want ? detected.find((d) => d.id === want)?.name ?? want : "wallet";
-          if (!silent) {
-            setError(want ? `${name} not found — install it or pick another wallet` : "No Solana wallet detected — install Backpack, Solflare, Phantom or MetaMask");
-            const w = window as unknown as Record<string, unknown>;
-            if (!w.solana && !w.backpack && !w.solflare && !w.metamask) {
-              window.open("https://solana.com/wallets", "_blank");
-            }
-          }
+          if (!silent) setState({ connecting: null, error: lastError ? friendlyError(lastError) : `${name} is not available. Install it or pick another wallet.` });
           return;
         }
-        active.current = chosen;
-        setPublicKey(chosen.publicKey);
-        setWalletId(chosen.id);
+        activeWallet = chosen;
+        setState({ publicKey: chosen.publicKey, walletId: chosen.id, connecting: null, error: null, pickerOpen: false });
         try { window.localStorage.setItem(STORAGE_KEY, chosen.id); } catch { /* noop */ }
       } catch (e) {
-        if (!silent) setError(e instanceof Error ? e.message : String(e));
+        if (!silent) setState({ connecting: null, error: friendlyError(e) });
       }
     },
     [detect],
@@ -266,7 +290,8 @@ export function useWallet() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      if (cancelled || active.current) return;
+      if (cancelled || activeWallet || autoReconnectTried) return;
+      autoReconnectTried = true;
       let stored: string | null = null;
       try { stored = window.localStorage.getItem(STORAGE_KEY); } catch { /* noop */ }
       if (stored) await connect(stored, { silent: true });
@@ -276,19 +301,18 @@ export function useWallet() {
   }, []);
 
   const disconnect = useCallback(async () => {
-    const a = active.current;
+    const a = activeWallet;
     try { await a?.legacyProvider?.disconnect?.(); } catch { /* noop */ }
     try { await a?.standardWallet?.features?.["standard:disconnect"]?.disconnect?.(); } catch { /* noop */ }
-    active.current = null;
-    setPublicKey(null);
-    setWalletId(null);
+    activeWallet = null;
+    setState({ publicKey: null, walletId: null, error: null });
     try { window.localStorage.removeItem(STORAGE_KEY); } catch { /* noop */ }
   }, []);
 
   /** Wallet-signed transaction, optionally co-signed first by local keys (e.g. a new session key). */
   const sendTxWith = useCallback(
     async (cosigners: Signer[], ...ixs: Transaction["instructions"]) => {
-      const a = active.current;
+      const a = activeWallet;
       if (!a) throw new Error("Connect a wallet first (Backpack, Solflare, Phantom or MetaMask)");
       const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
       const tx = new Transaction({ recentBlockhash: blockhash, feePayer: a.publicKey }).add(...ixs);
@@ -337,5 +361,9 @@ export function useWallet() {
     sendTx,
     sendTxWith,
     error,
+    connecting,
+    pickerOpen,
+    openPicker: openWalletPicker,
+    closePicker: closeWalletPicker,
   };
 }
