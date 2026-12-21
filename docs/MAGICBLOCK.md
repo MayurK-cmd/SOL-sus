@@ -31,6 +31,20 @@ settle_live_market_action (same tx) → market resolved from the committed winne
 claim_live_bet  (wallet or session key; payout always to the wallet)
 ```
 
+What a spectator sees for one hosted match, from betting open to settled by the Magic Action
+([more screens](SCREENSHOTS.md#a-hosted-match-betting-to-settlement)):
+
+<table>
+  <tr>
+    <td width="50%"><img src="screenshots/predictions.webp" alt="Betting open: the game is delegated to a rollup and the market closes in 34 seconds"></td>
+    <td width="50%"><img src="screenshots/settled.webp" alt="Settled: game committed to Solana, 7 rollup ticks, VRF seed, market resolved YES by a Magic Action"></td>
+  </tr>
+  <tr>
+    <td>Betting open, game already on the rollup</td>
+    <td>Committed, resolved YES by a <a href="https://explorer.solana.com/tx/5k9ThYHoNNsFrDLuxnWacUMYgLqQaJYSrUj8kM48jGw9z57Vz9yWLF5ZJiQgqFmkuzKtu1QCZdNa42jhp7wqe3rP?cluster=devnet">Magic Action</a></td>
+  </tr>
+</table>
+
 ## Ephemeral Rollups
 
 `delegate_game` hands the match `GameState` to the delegation program; the relay asks the

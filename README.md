@@ -21,6 +21,39 @@ the game. Quick bets use session keys. Proof from a real hosted match: market se
 [`53xajhEW…`](https://explorer.solana.com/tx/53xajhEW47G56kBQZGXkVx6BQpcc7XdWdXf4VTSYM47MqG8nJUq9XZtXByinQKjnkEhjVkAJtq6LhRKMZ4expevi?cluster=devnet) (full trail in [docs/MAGICBLOCK.md](docs/MAGICBLOCK.md#hosted-proof-a-real-match-on-the-live-site-21-dec-2026),
 submission details in [docs/SUBMISSION.md](docs/SUBMISSION.md)).
 
+## Screenshots
+
+All taken on the live site (Solana devnet) on 21 Dec 2026.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/gameplay.webp" alt="Playing a solo match as the orange crewmate in the cafeteria, with the task list and the crew roster"></td>
+    <td width="50%"><img src="docs/screenshots/meeting.webp" alt="An emergency meeting: the AI agents vote, most skipping and one voting for White"></td>
+  </tr>
+  <tr>
+    <td><b>Play</b> as one of ten crewmates: tasks, sabotage, kills and an Imposter you have to find.</td>
+    <td><b>Meetings</b>: the AI agents discuss what they saw and vote.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/predictions.webp" alt="Spectating a hosted match with the Predictions panel open: a YES or NO market closing in 34 seconds, and the Powered by MagicBlock panel showing the delegated rollup game"></td>
+    <td><img src="docs/screenshots/settled.webp" alt="Crew wins. The Predictions panel shows the market resolved YES, the game committed to Solana, 7 rollup ticks, the VRF seed, and the Magic Action settlement transaction"></td>
+  </tr>
+  <tr>
+    <td><b>Predictions</b>: bet YES or NO before the window closes. The game is already delegated to a MagicBlock rollup.</td>
+    <td><b>Settled by MagicBlock</b>: the game is committed and the market resolved by a Magic Action (<a href="https://explorer.solana.com/tx/5k9ThYHoNNsFrDLuxnWacUMYgLqQaJYSrUj8kM48jGw9z57Vz9yWLF5ZJiQgqFmkuzKtu1QCZdNa42jhp7wqe3rP?cluster=devnet">5k9ThYHo…</a>).</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/map.webp" alt="The ship map, showing the rooms, the player's position and the five numbered task locations"></td>
+    <td><img src="docs/screenshots/wallet.webp" alt="The Connect a wallet dialog listing Backpack, Solflare, Phantom and MetaMask, with a devnet faucet link"></td>
+  </tr>
+  <tr>
+    <td><b>Map</b> (<kbd>Tab</kbd>): rooms, your position and your numbered tasks.</td>
+    <td><b>Wallets</b>: Backpack, Solflare, Phantom or MetaMask, on devnet.</td>
+  </tr>
+</table>
+
+More screens, including the home page, the crew lobby and a match in progress: [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
+
 ## Ways to play
 
 
@@ -300,4 +333,5 @@ create/update/bet/delete against the deployed program.
 | `src/data/agent_personalities` | Agent personality traits, voices and dialogue                                         |
 | `scripts`                   | Map and LLM mode generation, headless match tests, on-chain e2e tests                    |
 | `docs/ARCHITECTURE.md`      | System, lifecycle, account and pipeline diagrams                                         |
+| `docs/SCREENSHOTS.md`, `docs/screenshots/` | Screens from the live site, including one hosted match from betting to settlement |
 | `src/chain/magicblock.ts`, `server/rollup-match.ts` | MagicBlock instruction builders and the relay's rollup / VRF / Magic Action lifecycle |
