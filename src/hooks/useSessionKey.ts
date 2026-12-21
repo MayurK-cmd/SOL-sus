@@ -7,10 +7,44 @@ import { useCallback, useEffect, useState } from "react";
 import { Keypair, SystemProgram, Transaction, type Connection, type PublicKey, type Signer, type TransactionInstruction } from "@solana/web3.js";
 import { createSessionIx, revokeSessionIx } from "~/chain/magicblock";
 
-const STORE = "solsus.session-key.v1";
 const FEE = 5_000;
 
-interface Stored { wallet: string; secret: number[]; validUntil: number }
+// The session key survives a reload so its budget is never stranded, but never sits in storage in
+// clear text: it is sealed with AES-GCM under a non-extractable CryptoKey that only this origin's
+// IndexedDB holds (the raw wrapping key cannot be read back out, even by page scripts).
+interface Sealed { wallet: string; iv: Uint8Array<ArrayBuffer>; sealed: ArrayBuffer; validUntil: number }
+const DB = "solsus-session", STORE = "keys";
+function idb<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open(DB, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore(STORE);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const req = run(open.result.transaction(STORE, mode).objectStore(STORE));
+      req.onsuccess = () => { resolve(req.result as T); open.result.close(); };
+      req.onerror = () => { reject(req.error); open.result.close(); };
+    };
+  });
+}
+async function wrappingKey(): Promise<CryptoKey> {
+  const existing = await idb<CryptoKey | undefined>("readonly", (s) => s.get("wrap"));
+  if (existing) return existing;
+  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  await idb("readwrite", (s) => s.put(key, "wrap"));
+  return key;
+}
+async function seal(wallet: PublicKey, k: Keypair, validUntil: number) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await wrappingKey(), new Uint8Array(k.secretKey));
+  await idb("readwrite", (s) => s.put({ wallet: wallet.toBase58(), iv, sealed, validUntil } satisfies Sealed, "session"));
+}
+async function unseal(wallet: PublicKey): Promise<{ key: Keypair; validUntil: number } | null> {
+  const v = await idb<Sealed | undefined>("readonly", (s) => s.get("session"));
+  if (!v || v.wallet !== wallet.toBase58()) return null;
+  const raw = await crypto.subtle.decrypt({ name: "AES-GCM", iv: v.iv }, await wrappingKey(), v.sealed);
+  return { key: Keypair.fromSecretKey(new Uint8Array(raw)), validUntil: v.validUntil };
+}
+const forget = () => idb("readwrite", (s) => s.delete("session")).catch(() => undefined);
 
 export function useSessionKey(connection: Connection, wallet: PublicKey | null,
   sendTxWith: (cosigners: Signer[], ...ixs: TransactionInstruction[]) => Promise<string>) {
@@ -18,17 +52,13 @@ export function useSessionKey(connection: Connection, wallet: PublicKey | null,
   const [validUntil, setValidUntil] = useState(0);
   const [balance, setBalance] = useState(0);
 
-  // Per tab only (sessionStorage), so a reload does not strand the top-up; never logged or sent.
+  // Restore a sealed session for this wallet (also an expired one, so End session can sweep it).
   useEffect(() => {
     setKey(null);
     if (!wallet) return;
-    try {
-      const s = JSON.parse(sessionStorage.getItem(STORE) ?? "null") as Stored | null;
-      if (s && s.wallet === wallet.toBase58() && s.validUntil > Date.now() / 1000 + 60) {
-        setKey(Keypair.fromSecretKey(Uint8Array.from(s.secret)));
-        setValidUntil(s.validUntil);
-      }
-    } catch { /* no stored session */ }
+    let live = true;
+    unseal(wallet).then((s) => { if (live && s) { setKey(s.key); setValidUntil(s.validUntil); } }).catch(() => undefined);
+    return () => { live = false; };
   }, [wallet]);
 
   const refresh = useCallback(async () => {
@@ -41,7 +71,7 @@ export function useSessionKey(connection: Connection, wallet: PublicKey | null,
     const k = Keypair.generate();
     const until = Math.floor(Date.now() / 1000) + 3600;
     await sendTxWith([k], createSessionIx(k.publicKey, wallet, until, budgetLamports));
-    try { sessionStorage.setItem(STORE, JSON.stringify({ wallet: wallet.toBase58(), secret: [...k.secretKey], validUntil: until } satisfies Stored)); } catch { /* memory only */ }
+    await seal(wallet, k, until).catch(() => undefined); // without IndexedDB it lives in memory only
     setKey(k);
     setValidUntil(until);
     setBalance(await connection.getBalance(k.publicKey));
@@ -65,7 +95,7 @@ export function useSessionKey(connection: Connection, wallet: PublicKey | null,
     const left = await connection.getBalance(key.publicKey);
     if (left > FEE) await send(SystemProgram.transfer({ fromPubkey: key.publicKey, toPubkey: wallet, lamports: left - FEE }));
     await sendTxWith([], revokeSessionIx(key.publicKey, wallet)).catch(() => undefined); // already expired is fine
-    try { sessionStorage.removeItem(STORE); } catch { /* noop */ }
+    await forget();
     setKey(null);
     setBalance(0);
   }, [key, wallet, connection, send, sendTxWith]);

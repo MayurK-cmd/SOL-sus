@@ -127,6 +127,8 @@ export function LivePrediction({ matchId, authority }: { matchId: string; author
       {publicKey && <div className="session-key">
         {session.active
           ? <p>Quick bets on · session key {session.key!.publicKey.toBase58().slice(0, 4)}… · {fmtSol(BigInt(session.balance))} SOL left · until {new Date(session.validUntil * 1000).toLocaleTimeString()} <button className="btn small" disabled={busy} onClick={() => void run(session.end, "Session ended; unused SOL returned to your wallet.")}>End session</button></p>
+          : session.key && session.balance > 5_000
+          ? <p>Your quick-bets session expired with {fmtSol(BigInt(session.balance))} SOL unused. <button className="btn small" disabled={busy} onClick={() => void run(session.end, "Unused SOL returned to your wallet.")}>Return it to my wallet</button></p>
           : <p><button className="btn small" disabled={busy} onClick={() => void run(() => session.enable(50_000_000n), "Quick bets on: bets and claims no longer need a wallet popup.")}>Enable quick bets</button> One wallet approval creates a MagicBlock session key with a 0.05 SOL stake budget for one hour; payouts always go to your wallet.</p>}
       </div>}
     </>}

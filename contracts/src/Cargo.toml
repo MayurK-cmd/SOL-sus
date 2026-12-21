@@ -25,7 +25,5 @@ anchor-lang = { version = "1", features = ["init-if-needed"] }
 # Not 0.20.x: its #[vrf] macro does not compile against anchor-lang 1.2 (see the MagicBlock skill).
 # feature "anchor" targets Anchor 1.x (not "anchor-compat" which is for 0.28–0.30.x).
 ephemeral-rollups-sdk = { version = "=0.18.2", features = ["anchor", "vrf"] }
-# MagicBlock session keys (gpl_session, KeyspM2ssCJbqUhQ4k7sveSiY4WjnYsrXkC8oDbwde5): SessionTokenV2.
-session-keys = { version = "=3.1.1", features = ["no-entrypoint"] }
 # SPL token support for the agent-token port (mint/ATA/vault transfers).
 anchor-spl = { version = "1", features = ["token", "associated_token"] }

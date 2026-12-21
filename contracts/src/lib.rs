@@ -11,7 +11,6 @@ use ephemeral_rollups_sdk::vrf as vrf_sdk;
 use ephemeral_rollups_sdk::vrf::instructions::{create_request_randomness_ix_const, RequestRandomnessParams};
 use ephemeral_rollups_sdk::vrf::types::SerializableAccountMeta;
 use ephemeral_rollups_sdk::{ActionArgs, ShortAccountMeta};
-use session_keys::{SessionTokenV2, ValidityCheckerV2};
 
 // Valid placeholder — replace with the real ID after `anchor deploy` prints it.
 declare_id!("FVktrRU44suzeB4cc2wRua9ho3Q259nxnwBdrAdu2PeK");
@@ -23,29 +22,31 @@ pub const ACTION_ESCROW_INDEX: u8 = 255;
 /// Base-layer compute budget for the market settlement action.
 const SETTLE_ACTION_CU: u32 = 120_000;
 
+/// MagicBlock session-keys program (gpl_session) and its `SessionTokenV2` account discriminator.
+pub const SESSION_PROGRAM: Pubkey = pubkey!("KeyspM2ssCJbqUhQ4k7sveSiY4WjnYsrXkC8oDbwde5");
+const SESSION_TOKEN_V2_DISC: [u8; 8] = [178, 3, 85, 254, 13, 116, 128, 41];
+
 /// A bet or claim is signed by the bettor's wallet, or by a MagicBlock session key the wallet
-/// created for this program (gpl_session SessionTokenV2, unexpired). A session key only spends its
-/// own lamports (the one-time top-up the wallet gave it) and payouts always go to the wallet.
-fn check_bettor<'info>(
-    signer: &Signer<'info>,
-    bettor: Pubkey,
-    session: &Option<Account<'info, SessionTokenV2>>,
-) -> Result<()> {
+/// created for this program: a `SessionTokenV2` owned by the session program whose authority is the
+/// bettor, whose signer is `signer`, whose target is this program and which has not expired. The
+/// token is decoded here (authority, target_program, session_signer, fee_payer, valid_until), so
+/// the program does not link the session-keys crate. A session key only spends its own lamports
+/// (the top-up the wallet gave it) and payouts always go to the wallet.
+fn check_bettor(signer: &Signer, bettor: Pubkey, session: &Option<UncheckedAccount>) -> Result<()> {
     if signer.key() == bettor {
         return Ok(());
     }
     let token = session.as_ref().ok_or(SolSusError::InvalidSession)?;
+    require_keys_eq!(*token.owner, SESSION_PROGRAM, SolSusError::InvalidSession);
+    let data = token.try_borrow_data()?;
+    require!(data.len() >= 8 + 32 * 4 + 8 && data[..8] == SESSION_TOKEN_V2_DISC, SolSusError::InvalidSession);
+    let key = |i: usize| Pubkey::new_from_array(data[8 + 32 * i..8 + 32 * (i + 1)].try_into().unwrap());
+    let valid_until = i64::from_le_bytes(data[136..144].try_into().unwrap());
     require!(
-        token.authority == bettor && token.session_signer == signer.key() && token.target_program == crate::ID,
+        key(0) == bettor && key(1) == crate::ID && key(2) == signer.key(),
         SolSusError::InvalidSession
     );
-    let valid = token.validate(ValidityCheckerV2 {
-        session_token: token.clone(),
-        session_signer: signer.clone(),
-        authority: bettor,
-        target_program: crate::ID,
-    })?;
-    require!(valid, SolSusError::InvalidSession);
+    require!(Clock::get()?.unix_timestamp <= valid_until, SolSusError::InvalidSession);
     Ok(())
 }
 
@@ -1155,7 +1156,8 @@ pub struct PlaceLiveBet<'info> {
     pub bettor: UncheckedAccount<'info>,
     #[account(mut)] pub signer: Signer<'info>,
     /// MagicBlock session token when a session key signs (pass the program ID for None).
-    pub session_token: Option<Account<'info, SessionTokenV2>>,
+    /// CHECK: owner, discriminator and fields are checked in `check_bettor`.
+    pub session_token: Option<UncheckedAccount<'info>>,
     pub system_program: Program<'info, System>,
 }
 
@@ -1180,7 +1182,8 @@ pub struct ClaimLiveBet<'info> {
     #[account(mut)] pub bettor: UncheckedAccount<'info>,
     pub signer: Signer<'info>,
     /// MagicBlock session token when a session key signs (pass the program ID for None).
-    pub session_token: Option<Account<'info, SessionTokenV2>>,
+    /// CHECK: owner, discriminator and fields are checked in `check_bettor`.
+    pub session_token: Option<UncheckedAccount<'info>>,
 }
 
 #[derive(Accounts)]

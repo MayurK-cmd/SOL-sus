@@ -2,7 +2,7 @@
 
 SolSus uses four MagicBlock features. All four run in the deployed devnet program
 `FVktrRU44suzeB4cc2wRua9ho3Q259nxnwBdrAdu2PeK` (ephemeral-rollups-sdk 0.18.2 with
-`anchor` + `vrf`, session-keys 3.1.1) and are exercised end to end by
+`anchor` + `vrf`) and are exercised end to end by
 `npm run test:magicblock` (`scripts/magicblock-e2e.ts`).
 
 | Feature | Program | Client |
@@ -10,7 +10,7 @@ SolSus uses four MagicBlock features. All four run in the deployed devnet progra
 | Ephemeral Rollups, Magic Router | `#[ephemeral]`, `delegate_game`, `record_game_tick`, `finish_game` | `src/chain/magicblock.ts`, `server/rollup-match.ts` |
 | VRF | `request_match_seed` (`#[vrf]`), `callback_match_seed` (`#[vrf_callback]`) | relay, `MagicBlockProof` panel |
 | Magic Actions | `commit_and_settle_game` (`#[commit]`), `settle_live_market_action` (`#[action]`) | relay, `MagicBlockProof` panel |
-| Session keys | `place_live_bet`, `claim_live_bet` (optional `SessionTokenV2`) | `src/hooks/useSessionKey.ts`, Predictions panel |
+| Session keys | `place_live_bet`, `claim_live_bet` (optional gpl_session `SessionTokenV2`) | `src/hooks/useSessionKey.ts`, Predictions panel |
 
 ## One match, end to end
 
@@ -90,10 +90,15 @@ session-keys program (`KeyspM2ssCJbqUhQ4k7sveSiY4WjnYsrXkC8oDbwde5`), which crea
 `SessionTokenV2` scoped to this program for one hour and moves a 0.05 SOL stake budget to a
 key generated in the tab. Bets and claims are then signed by that key with no wallet popup.
 
-The program checks the token's authority, signer, target program and expiry. The session key
+The program decodes the token itself rather than linking the GPL-licensed `session-keys`
+crate: it must be owned by the session program, carry the `SessionTokenV2` discriminator,
+name the bettor as authority, the signing key as session signer and this program as target,
+and be unexpired. The session key
 can only stake its own lamports, a position is always the wallet's, and `claim_live_bet` pays
 the wallet, never the key. **End session** sweeps the key's balance back and revokes the
-token. The key is kept in `sessionStorage` for this tab only and never leaves the browser.
+token. The key never leaves the browser. So a reload never strands its budget, it is kept in
+IndexedDB sealed with AES-GCM under a non-extractable `CryptoKey`; an expired session offers
+**Return it to my wallet** for any unused SOL.
 
 ## Devnet proof (`npm run test:magicblock`, 15 checks)
 
