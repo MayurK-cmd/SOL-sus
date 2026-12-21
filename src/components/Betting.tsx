@@ -1,5 +1,6 @@
 "use client";
 
+import ConnectWallet from "~/components/ConnectWallet";
 import { PublicKey } from "@solana/web3.js";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -15,7 +16,7 @@ type Toast = { id: number; msg: string; type: "info" | "success" | "error" };
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 
 export default function Betting() {
-  const { connection, publicKey, activeWalletName, connect, disconnect, sendTx, error } = useWallet();
+  const { connection, publicKey, sendTx, error } = useWallet();
   const [markets, setMarkets] = useState<Market[] | null>(null);
   const [balance, setBalance] = useState<number | null>(null);
   const [status, setStatus] = useState<{ text: string; color: "" | "green" | "red" | "pulse" }>({ text: "Connect a wallet to load live markets", color: "" });
@@ -183,7 +184,6 @@ export default function Betting() {
   const volume = list.reduce((s, m) => s + m.yesPool + m.noPool, 0n);
   const open = list.filter((m) => !m.resolved).length;
   const myBets = list.filter((m) => m.userYes > 0n || m.userNo > 0n).length;
-  const addr = publicKey?.toBase58();
 
   return (
     <div className="container">
@@ -196,15 +196,7 @@ export default function Betting() {
           <span className="network-badge">Solana · MagicBlock devnet</span>
         </div>
         <div style={{ textAlign: "right" }}>
-          <button className={"btn" + (publicKey ? " connected" : "")} onClick={() => (publicKey ? disconnect() : connect())}>
-            {publicKey ? `Disconnect${activeWalletName ? " · " + activeWalletName : ""}` : "Connect Wallet"}
-          </button>
-          {addr && (
-            <div style={{ fontSize: 14, color: "#aaa", marginTop: 5 }}>
-              {addr.slice(0, 6)}...{addr.slice(-4)}
-              {balance !== null && ` · ${balance.toFixed(4)} SOL`}
-            </div>
-          )}
+          <ConnectWallet />
         </div>
       </header>
 
