@@ -100,6 +100,26 @@ token. The key never leaves the browser. So a reload never strands its budget, i
 IndexedDB sealed with AES-GCM under a non-extractable `CryptoKey`; an expired session offers
 **Return it to my wallet** for any unused SOL.
 
+## Hosted proof: a real match on the live site (21 Dec 2026)
+
+A one-player room on the [hosted app](https://solsus-web.victorioussmoke-c494f0f2.centralindia.azurecontainerapps.io), with nine AI agents. The hosted relay ran the whole
+MagicBlock lifecycle on its own, as authority [`7WNoREAG…`](https://explorer.solana.com/address/7WNoREAGhUwsxJ8AhgMS2iRQAEe9ZFkP2bd2qC2GU2Mr?cluster=devnet). Program [`FVktrRU4…`](https://explorer.solana.com/address/FVktrRU44suzeB4cc2wRua9ho3Q259nxnwBdrAdu2PeK?cluster=devnet); match game
+[`DWVkEJMD…`](https://explorer.solana.com/address/DWVkEJMDFN63rEBmR6NS5yTK5sRF2HmYzgrKp97753bV?cluster=devnet); market [`GeCNu74v…`](https://explorer.solana.com/address/GeCNu74vuvxwkYoAPRzKYMsNb6qsjFke5GRmUeZh4eqY?cluster=devnet) (settled YES).
+
+| # | Where | Step | Transaction |
+| --- | --- | --- | --- |
+| 1 | Solana | `create_live_market`: the match's YES/NO market, 60-second betting window | [`4vcVbYwx…`](https://explorer.solana.com/tx/4vcVbYwxS391VuSCSYHMTxkU2AGMA57kQ4NCQg8UpYzE1hNJfu1Txv1TT8re1c8ttCx3XYCifALsGQipYnsx5pBX?cluster=devnet) |
+| 2 | Solana | `create_game` + `start_game` + `delegate_game` in one transaction | [`pMy3yQbi…`](https://explorer.solana.com/tx/pMy3yQbi64JNkMtMxwXk4hnz4vYiMdwJAoWkn86G5NjRcjTj9SSFtZGUH9DLzKcQuEF6eGwaitEph5cDGom9pXT?cluster=devnet) |
+| 3 | Rollup | `request_match_seed`, sent after betting closed | [`2wK4R6z3…`](https://explorer.solana.com/tx/2wK4R6z3qesHBUcmB4tPowt4m7JnFoSghaAg46QK7hpmZtaQFA6HTzfoQcMC3KbGJ3RvZx4vMznnNcvrYACRF3ib?cluster=custom&customUrl=https%3A%2F%2Fdevnet-as.magicblock.app%2F) |
+| 4 | Rollup | `callback_match_seed`: the VRF oracle writes seed `8d06ff050525b574…` | [`2avBGKDr…`](https://explorer.solana.com/tx/2avBGKDrMw5bxQubynhkyzE4PazUpZseUc3B9JnamWABS2LqYQWeU3BuN4JS2ym7JUR25it7hyHwHbKB2APm7gdz?cluster=custom&customUrl=https%3A%2F%2Fdevnet-as.magicblock.app%2F) |
+| 5 | Rollup | 10 gasless `record_game_tick` events (kills, meetings, ejections), then `finish_game` (crew won) | [`4EQ9shYK…`](https://explorer.solana.com/tx/4EQ9shYK5XiLtGXrukueXA73DwUFNfW69HoGsrF4ve8FpcZ1PCncSMyQsH5eMNLBxWo3gqbga9gHPtJuyD3Xjgpx?cluster=custom&customUrl=https%3A%2F%2Fdevnet-as.magicblock.app%2F) |
+| 6 | Rollup | `commit_and_settle_game`: commit + undelegate, with the Magic Action attached | [`5QJPMk3n…`](https://explorer.solana.com/tx/5QJPMk3nuJJ54xWJ83Jgv3zPdrDJ5xc3A46FYK6BmfAZvcD8FjRLfJNhMo6teZdNAcUyP8WqvRDYkGSgvDi8bK8A?cluster=custom&customUrl=https%3A%2F%2Fdevnet-as.magicblock.app%2F) |
+| 7 | Solana | **`SettleLiveMarketAction` + `ProcessUndelegation` in one transaction: the market is settled YES from the committed game** | [`53xajhEW…`](https://explorer.solana.com/tx/53xajhEW47G56kBQZGXkVx6BQpcc7XdWdXf4VTSYM47MqG8nJUq9XZtXByinQKjnkEhjVkAJtq6LhRKMZ4expevi?cluster=devnet) |
+
+Rollup transactions open in Solana Explorer through the custom RPC `devnet-as.magicblock.app`.
+The rollup may prune old history. The base-layer transactions (1, 2, 7) stay on Solana devnet, and the
+committed game still holds the seed, the tick count and the winner.
+
 ## Devnet proof (`npm run test:magicblock`, 15 checks)
 
 | Step | Transaction |
@@ -107,7 +127,6 @@ IndexedDB sealed with AES-GCM under a non-extractable `CryptoKey`; an expired se
 | VRF request on the rollup | `2bpRiv266BzjcZ2JgVGGkUyWFRUjpD9vKuwWwSj1gkLdponLMM8p7cjkBphtnt9mMwR33oBMRf2PCgvPgPzHrAsZ` (devnet-as) |
 | Commit + Magic Action scheduled on the rollup | `Q7BSGjAkjzPQQej4NRMHxbTfr4VjBtaVthNF1egCmPxprtesYbi9hi6SBK1syZmfucMhXVLCXfEtAKHydGAXrC7` (devnet-as) |
 | Market settled by the action on Solana | [`3T5aPPYA…`](https://explorer.solana.com/tx/3T5aPPYAntseq6xa65F44MaqqgvbgFJ5nzfipdXVJ1hM7G5uc7gTw7KTs5r3GzMK4ovodvSiNgvwxY9rCBPU5vxH?cluster=devnet) |
-
 | Relay, live AI match `d913419d…`: VRF seed replaced the local one, 7 rollup ticks, crew won, market settled by the action | [`SVdNxHSU…`](https://explorer.solana.com/tx/SVdNxHSUm2NPUL6hHJyH8PzcUP6EecgQ4QVCJN42mh1aP56AH4iUZs62uNC3xFeTBFyhhsVF3zApq6uQagxZg5E?cluster=devnet) |
 
 The test also checks that a session key cannot bet for another wallet, that late bets and a
