@@ -4,8 +4,36 @@ import { Sim } from "../src/engine/sim";
 import { SimpleAgent } from "../src/engine/agents";
 import { LlmBrain } from "../src/engine/llm";
 import { PERSONALITIES } from "../src/engine/personalities";
+import { parseCast } from "./generate-personalities";
 const map = JSON.parse(readFileSync(new URL("../public/data/map.json", import.meta.url), "utf8"));
+
+function checkGeneratedCast() {
+  const ids = PERSONALITIES.map(p => p.id);
+  const cast = structuredClone(PERSONALITIES).reverse();
+  const profile = cast[0];
+  // Extra fields, including nested ones, must never reach the output files.
+  Object.assign(profile, { privateData: true });
+  Object.assign(profile.lines, { extra: ["ignored"] });
+  Object.assign(profile.traits, { extra: 1 });
+  assert.deepEqual(parseCast("```json\n" + JSON.stringify(cast) + "\n```", ids), PERSONALITIES);
+
+  const invalid = (patch: object) => {
+    const items = [{ ...profile, ...patch }, ...cast.slice(1)];
+    assert.throws(() => parseCast(JSON.stringify(items), ids));
+  };
+  invalid({ id: "../outside" });
+  invalid({ id: cast[1].id });
+  invalid({ voice: ["hello", null, "bye"] });
+  invalid({ traits: { ...profile.traits, aggression: 1.1 } });
+  invalid({ lines: { ...profile.lines, defend: Array(6).fill("one line") } });
+  invalid({ lines: { ...profile.lines, accuse: [...profile.lines.accuse, "x".repeat(241)] } });
+  invalid({ name: "two\nlines" });
+  assert.throws(() => parseCast(JSON.stringify(cast.slice(1)), ids));
+  assert.throws(() => parseCast(null, ids));
+}
+
 async function run() {
+  checkGeneratedCast();
   assert.equal(PERSONALITIES.length, 20);
   for (const p of PERSONALITIES) { assert.equal(Object.keys(p.traits).length, 8); assert(Object.values(p.traits).every(n=>n>=0&&n<=1)); assert(p.voice.length>=3&&p.voice.length<=5); assert(Object.values(p.lines).every(lines=>lines.length>=6)); }
   const cast = (seed:number) => [...new Sim(map,{seed,preGameTicks:0}).agents.values()].map(a => (a as SimpleAgent).personality.id);

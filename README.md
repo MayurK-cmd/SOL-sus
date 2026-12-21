@@ -107,6 +107,20 @@ changing the mode. For an OpenAI-compatible provider, configure `LLM_PROVIDER=op
 AI task completion is simulated. The agent API is not authenticated or rate-limited, so protect public
 hosting and set appropriate provider spending limits.
 
+### Regenerating the personalities
+
+To preview a replacement cast, set `LLM_MODEL` and `LLM_API_KEY` in your shell for an OpenAI-compatible
+provider. Run the following from the repository root to save the proposed cast for review.
+
+```sh
+node --import tsx scripts/generate-personalities.ts > proposed-cast.json
+```
+
+In Windows PowerShell 5.1, use `| Set-Content -Encoding utf8 proposed-cast.json` in place of the redirect.
+Review the names, voices and dialogue. To update the game, run
+`node --import tsx scripts/generate-personalities.ts --apply proposed-cast.json`.
+This step works offline and validates all 20 profiles before replacing any existing personality files.
+
 ## How it fits together
 
 The **gameplay simulation is off-chain TypeScript** (`src/engine/sim.ts`, no DOM access, runs identically in the
