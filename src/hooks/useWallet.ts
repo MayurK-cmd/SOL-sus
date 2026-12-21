@@ -25,6 +25,13 @@ export interface DetectedWallet {
 }
 
 const STORAGE_KEY = "solsus.wallet.v1";
+// Official icons (from the Apache-2.0 Solana wallet adapters, see public/assets/wallets/NOTICE.md),
+// shown when the wallet is not installed or its injected provider exposes no icon.
+const WALLET_ICONS: Record<string, string> = {
+  backpack: "/assets/wallets/backpack.png",
+  solflare: "/assets/wallets/solflare.svg",
+  phantom: "/assets/wallets/phantom.svg",
+};
 const INSTALL_URLS: Record<string, string> = {
   backpack: "https://backpack.app/downloads",
   solflare: "https://solflare.com/download",
@@ -206,7 +213,7 @@ export function useWallet() {
       if (!byId.has(k.id)) byId.set(k.id, { id: k.id, name: k.name, installed: false, installUrl: INSTALL_URLS[k.id] });
     }
     const order = ["backpack", "solflare", "phantom", "metamask"];
-    return [...byId.values()].sort((a, b) => {
+    return [...byId.values()].map((d) => (d.icon || !WALLET_ICONS[d.id] ? d : { ...d, icon: WALLET_ICONS[d.id] })).sort((a, b) => {
       const ai = a.installed ? order.indexOf(a.id) : 99;
       const bi = b.installed ? order.indexOf(b.id) : 99;
       const ao = ai === -1 ? 50 : ai;
