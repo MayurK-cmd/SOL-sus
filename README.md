@@ -131,13 +131,16 @@ state while a recorded game is running.
 Recorded-match lifecycle (server writer in `src/server/chain.ts`, enabled with `CHAIN_WRITER=1`):
 
 1. On the base layer: `register_agent`, `create_game`, `create_market` (auto markets: crew-wins plus per-colour
- imposter/survive questions).
-2. `delegate_game` / `delegate_market` move `GameState` and `MarketState` onto a MagicBlock ephemeral rollup
- (program uses `#[ephemeral]`/`#[delegate]`; the writer finds the rollup via the MagicBlock router).
-3. On the rollup: `record_game_tick` logs the events that matter (kills, meetings, votes, ejections), bets land,
- and `finish_game` closes the match.
-4. `commit_and_undelegate_game` settles state back to Solana base layer; `resolve_market_base` resolves markets.
-5. `claim_reward` pays winners pro rata: `your bet x total pool / winning pool`.
+ imposter/survive questions), then `start_game`.
+2. `delegate_game` moves `GameState` onto a MagicBlock ephemeral rollup (program uses `#[ephemeral]`/`#[delegate]`;
+ the writer asks the Magic Router's `getDelegationStatus` which rollup holds it).
+3. On the rollup: `record_game_tick` logs the events that matter (kills, meetings, votes, ejections) in well under a
+ second each, at no fee, and `finish_game` closes the match.
+4. `commit_and_undelegate_game` settles `GameState` back to Solana; `resolve_market_base` then resolves the markets,
+ which stay on the base layer (one commit holding the game and all nine markets is over MagicBlock's commit-intent
+ size limit).
+5. `claim_reward` pays winners of earlier markets pro rata: `your bet x total pool / winning pool`. Live spectator
+ matches use the **Predictions** markets in the match sidebar instead.
 
 After a solo or spectator match, **Download replay** saves the event log with sampled positions, tasks, votes,
 sabotage, repairs and the reason the match ended. The UI shows the replay's SHA-256 hash. Tick the solo toolbar checkbox
