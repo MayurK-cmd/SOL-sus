@@ -41,8 +41,10 @@ jobs:
           # fork PRs get a read-only token, so the action cannot comment; results are in the job log
           comment-summary-in-pr: never
 
-      - name: Review npm changes when GitHub denies dependency graph access
+      - name: Review npm and action changes when GitHub denies dependency graph access
         if: steps.graph.outputs.status == '403'
+        env:
+          GH_TOKEN: ${{ github.token }} # advisory database lookups (read-only)
         run: |
-          echo "::warning::GitHub denied dependency review. Checking npm changes against the lockfile and npm audit."
+          echo "::warning::GitHub denied dependency review. Checking npm changes against the lockfile and npm audit, and action pins against release tags and advisories."
           node scripts/review-npm.mjs
